@@ -428,88 +428,390 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
     headers = {"Authorization": f"Bearer {access_token}"}
     daily: dict[str, dict[str, Any]] = defaultdict(dict)
 
-    endpoints = [
-        ("steps", "https://health.googleapis.com/v4/users/me/dataTypes/steps/dataPoints", False),
-        ("sleep", "https://health.googleapis.com/v4/users/me/dataTypes/sleep/dataPoints", False),
-        ("daily_hrv", "https://health.googleapis.com/v4/users/me/dataTypes/daily-heart-rate-variability/dataPoints", True),
-        ("daily_rhr", "https://health.googleapis.com/v4/users/me/dataTypes/daily-resting-heart-rate/dataPoints", True),
+def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
+    """Extract YYYY-MM-DD from Google Health v4 DataPoint interval or civilDate."""
+    interval = dp.get("interval") or {}
+    for candidate in (
+        interval.get("civilEndTime"),
+        interval.get("endTime"),
+        interval.get("civilStartTime"),
+        interval.get("startTime"),
+        dp.get("endTime"),
+        dp.get("civilEndTime"),
+    ):
+        d = _extract_date(candidate)
+        if d:
+            return d
+
+    for sub_key in (
+        "steps",
+        "sleep",
+        "dailyRestingHeartRate",
+        "dailyHeartRateVariability",
+        "dailyOxygenSaturation",
+        "weight",
+    ):
+        sub = dp.get(sub_key)
+        if not isinstance(sub, dict):
+            continue
+        sub_iv = sub.get("interval") or {}
+        for candidate in (
+            sub_iv.get("civilEndTime"),
+            sub_iv.get("endTime"),
+            sub_iv.get("civilStartTime"),
+            sub_iv.get("startTime"),
+        ):
+            d = _extract_date(candidate)
+            if d:
+                return d
+        d_obj = sub.get("date") or sub.get("civilDate")
+        if isinstance(d_obj, dict) and d_obj.get("year") and d_obj.get("month") and d_obj.get("day"):
+            return f"{int(d_obj['year']):04d}-{int(d_obj['month']):02d}-{int(d_obj['day']):02d}"
+        if isinstance(d_obj, str):
+            d = _extract_date(d_obj)
+            if d:
+                return d
+
+    for key in ("date", "civilDate"):
+        d_obj = dp.get(key)
+        if isinstance(d_obj, dict) and d_obj.get("year") and d_obj.get("month") and d_obj.get("day"):
+            return f"{int(d_obj['year']):04d}-{int(d_obj['month']):02d}-{int(d_obj['day']):02d}"
+        if isinstance(d_obj, str):
+            d = _extract_date(d_obj)
+            if d:
+                return d
+    return None
+
+
+def parse_google_health_datapoints(
+    metric_kind: str,
+    data_points: list[dict[str, Any]],
+    daily: dict[str, dict[str, Any]],
+) -> None:
+    """Normalize Google Health API v4 dataPoints into daily rollup dict."""
+    for dp in data_points:
+        if not isinstance(dp, dict):
+            continue
+        d_str = _extract_google_dp_date(dp)
+        if not d_str:
+            continue
+        interval = dp.get("interval") or {}
+
+        if metric_kind == "steps":
+            steps_obj = dp.get("steps") if isinstance(dp.get("steps"), dict) else dp
+            cnt = _to_float(steps_obj.get("count") or dp.get("count"))
+            if cnt is not None and cnt >= 0:
+                daily[d_str]["steps"] = int((daily[d_str].get("steps") or 0) + cnt)
+
+        elif metric_kind == "sleep":
+            sleep_obj = dp.get("sleep") if isinstance(dp.get("sleep"), dict) else {}
+            s_iv = sleep_obj.get("interval") or interval
+            mins = _duration_minutes(
+                s_iv.get("startTime") or s_iv.get("civilStartTime"),
+                s_iv.get("endTime") or s_iv.get("civilEndTime"),
+            )
+            summary = sleep_obj.get("summary") or {}
+            if not mins and summary.get("minutesAsleep") is not None:
+                mins = _to_float(summary.get("minutesAsleep"))
+            if mins and mins > 0:
+                daily[d_str]["sleep_minutes"] = round((daily[d_str].get("sleep_minutes") or 0.0) + mins, 1)
+
+            stages = sleep_obj.get("stages") or dp.get("stages") or []
+            if isinstance(stages, list):
+                for st in stages:
+                    if not isinstance(st, dict):
+                        continue
+                    st_iv = st.get("interval") or st
+                    st_mins = _duration_minutes(
+                        st_iv.get("startTime") or st_iv.get("civilStartTime"),
+                        st_iv.get("endTime") or st_iv.get("civilEndTime"),
+                    )
+                    if not st_mins:
+                        continue
+                    stage_name = str(st.get("stage") or st.get("type") or "").upper()
+                    if "DEEP" in stage_name:
+                        daily[d_str]["sleep_deep_min"] = round((daily[d_str].get("sleep_deep_min") or 0.0) + st_mins, 1)
+                    elif "REM" in stage_name:
+                        daily[d_str]["sleep_rem_min"] = round((daily[d_str].get("sleep_rem_min") or 0.0) + st_mins, 1)
+                    elif "LIGHT" in stage_name:
+                        daily[d_str]["sleep_light_min"] = round((daily[d_str].get("sleep_light_min") or 0.0) + st_mins, 1)
+
+        elif metric_kind == "daily_hrv":
+            hrv_obj = dp.get("dailyHeartRateVariability") if isinstance(dp.get("dailyHeartRateVariability"), dict) else dp
+            val = _to_float(
+                hrv_obj.get("rootMeanSquareOfSuccessiveDifferences")
+                or hrv_obj.get("rmssd")
+                or hrv_obj.get("rootMeanSquareOfSuccessiveDifferencesMilliseconds")
+                or hrv_obj.get("deepSleepRootMeanSquareOfSuccessiveDifferences")
+                or hrv_obj.get("rmssdMillis")
+                or hrv_obj.get("value")
+            )
+            if val is not None and val > 0:
+                daily[d_str]["hrv_rmssd"] = round(val, 1)
+
+        elif metric_kind == "daily_rhr":
+            rhr_obj = dp.get("dailyRestingHeartRate") if isinstance(dp.get("dailyRestingHeartRate"), dict) else dp
+            val = _to_float(rhr_obj.get("beatsPerMinute") or rhr_obj.get("rate") or rhr_obj.get("value"))
+            if val is not None and val > 0:
+                daily[d_str]["resting_hr"] = round(val, 1)
+
+        elif metric_kind == "daily_spo2":
+            spo2_obj = dp.get("dailyOxygenSaturation") if isinstance(dp.get("dailyOxygenSaturation"), dict) else dp
+            val = _to_float(spo2_obj.get("averagePercentage") or spo2_obj.get("percentage") or spo2_obj.get("value"))
+            if val is not None and val > 0:
+                if val <= 1.0:
+                    val *= 100.0
+                daily[d_str]["spo2_pct"] = round(val, 1)
+
+        elif metric_kind == "weight":
+            w_obj = dp.get("weight") if isinstance(dp.get("weight"), dict) else dp
+            val = _to_float(w_obj.get("weightKilograms") or w_obj.get("kilograms") or w_obj.get("kg") or w_obj.get("value"))
+            if val is not None and val > 0:
+                daily[d_str]["weight_kg"] = round(val, 2)
+
+
+async def _fetch_google_metric(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    metric_kind: str,
+    data_type: str,
+    filters_to_try: list[str],
+    roll_up_body: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch paginated Google Health API v4 dataPoints with fallback filters & diagnostics."""
+    diag: dict[str, Any] = {
+        "data_type": data_type,
+        "status_code": None,
+        "endpoint_used": None,
+        "items_received": 0,
+        "sample_keys": [],
+        "error": None,
+    }
+
+    # Optional dailyRollUp (preferred for steps aggregation)
+    if roll_up_body is not None:
+        rollup_url = f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints:dailyRollUp"
+        try:
+            rr = await client.post(rollup_url, headers=headers, json=roll_up_body)
+            if rr.status_code == 200:
+                rdata = rr.json()
+                buckets = rdata.get("rollupDataPoints") or rdata.get("dataPoints") or []
+                normalized_pts: list[dict[str, Any]] = []
+                for b in buckets:
+                    if not isinstance(b, dict):
+                        continue
+                    st = b.get("startTime") or (b.get("range") or {}).get("start")
+                    en = b.get("endTime") or (b.get("range") or {}).get("end")
+                    steps_sum = (b.get("steps") or {}).get("countSum") or (b.get("steps") or {}).get("count") or b.get("countSum")
+                    if steps_sum is not None:
+                        normalized_pts.append({"interval": {"endTime": en or st}, "steps": {"count": steps_sum}})
+                if normalized_pts:
+                    diag["status_code"] = 200
+                    diag["endpoint_used"] = "dailyRollUp"
+                    diag["items_received"] = len(normalized_pts)
+                    diag["sample_keys"] = sorted(normalized_pts[0].keys())
+                    return normalized_pts, diag
+        except Exception:
+            pass
+
+    urls_to_try = [
+        f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints:reconcile",
+        f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints",
     ]
 
-    def _extract_dp_date(dp: dict[str, Any]) -> str | None:
-        interval = dp.get("interval") or {}
-        d_str = _extract_date(interval.get("endTime") or dp.get("endTime"))
-        if d_str:
-            return d_str
-        for key in ("date", "civilDate"):
-            d_obj = dp.get(key)
-            if isinstance(d_obj, dict) and d_obj.get("year") and d_obj.get("month") and d_obj.get("day"):
-                return f"{int(d_obj['year']):04d}-{int(d_obj['month']):02d}-{int(d_obj['day']):02d}"
-            if isinstance(d_obj, str):
-                return _extract_date(d_obj)
-        # Sometimes nested inside dailyRestingHeartRate / dailyHeartRateVariability
-        for sub_key in ("dailyRestingHeartRate", "dailyHeartRateVariability"):
-            sub = dp.get(sub_key)
-            if isinstance(sub, dict) and isinstance(sub.get("date"), dict):
-                d_obj = sub["date"]
-                if d_obj.get("year") and d_obj.get("month") and d_obj.get("day"):
-                    return f"{int(d_obj['year']):04d}-{int(d_obj['month']):02d}-{int(d_obj['day']):02d}"
-        return None
+    for url in urls_to_try:
+        for f_expr in [*filters_to_try, ""]:
+            collected: list[dict[str, Any]] = []
+            page_token: str | None = None
+            failed_status: int | None = None
+            last_err: str | None = None
 
+            for _page in range(15):
+                params: dict[str, Any] = {"pageSize": 1000}
+                if f_expr:
+                    params["filter"] = f_expr
+                if page_token:
+                    params["pageToken"] = page_token
+
+                resp = await client.get(url, headers=headers, params=params)
+                diag["status_code"] = resp.status_code
+                diag["endpoint_used"] = url.split("/")[-1]
+
+                if resp.status_code == 401:
+                    diag["error"] = "401 Unauthorized"
+                    return [], diag
+                if resp.status_code != 200:
+                    failed_status = resp.status_code
+                    last_err = resp.text[:220]
+                    break
+
+                payload = resp.json()
+                pts = payload.get("dataPoints") or []
+                collected.extend(pts)
+                page_token = payload.get("nextPageToken")
+                if not page_token:
+                    break
+
+            if failed_status is None:
+                diag["items_received"] = len(collected)
+                if collected and isinstance(collected[0], dict):
+                    diag["sample_keys"] = sorted(collected[0].keys())
+                diag["error"] = None
+                return collected, diag
+            diag["error"] = last_err
+            if failed_status not in (400, 404):
+                break
+
+    return [], diag
+
+
+async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, Any]:
+    """Refresh token if needed and fetch recent daily rollups from Google Health API."""
+    with get_conn(settings.db_path) as conn:
+        row = conn.execute("SELECT * FROM oauth_tokens WHERE provider = 'google_health'").fetchone()
+
+    if not row or not row["refresh_token"]:
+        return {"status": "not_connected", "message": "Google Health Account ist noch nicht verbunden."}
+
+    access_token = row["access_token"]
+    refresh_token = row["refresh_token"]
+    expires_at = row["expires_at"]
+
+    needs_refresh = True
+    if access_token and expires_at:
+        try:
+            exp_dt = datetime.fromisoformat(expires_at)
+            if exp_dt > datetime.now(timezone.utc) + timedelta(minutes=2):
+                needs_refresh = False
+        except Exception:
+            pass
+
+    if needs_refresh:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                GOOGLE_TOKEN_URL,
+                data={
+                    "client_id": settings.google_client_id,
+                    "client_secret": settings.google_client_secret,
+                    "refresh_token": refresh_token,
+                    "grant_type": "refresh_token",
+                },
+            )
+            if resp.status_code in (400, 401):
+                with get_conn(settings.db_path) as conn:
+                    conn.execute("UPDATE oauth_tokens SET needs_reauth = 1 WHERE provider = 'google_health'")
+                return {
+                    "status": "needs_reauth",
+                    "message": "Google OAuth Token abgelaufen (7-Tage Testing-Limit). Bitte neu verbinden.",
+                }
+            resp.raise_for_status()
+            token_data = resp.json()
+            access_token = token_data["access_token"]
+            new_exp = (datetime.now(timezone.utc) + timedelta(seconds=int(token_data.get("expires_in", 3600)))).isoformat()
+            with get_conn(settings.db_path) as conn:
+                conn.execute(
+                    "UPDATE oauth_tokens SET access_token = ?, expires_at = ?, needs_reauth = 0 WHERE provider = 'google_health'",
+                    (access_token, new_exp),
+                )
+
+    end_dt = datetime.now(timezone.utc)
+    start_dt = end_dt - timedelta(days=days)
+    start_iso = start_dt.strftime("%Y-%m-%dT00:00:00Z")
+    end_iso = end_dt.strftime("%Y-%m-%dT23:59:59Z")
     start_date_str = start_dt.strftime("%Y-%m-%d")
     end_date_str = end_dt.strftime("%Y-%m-%d")
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        for metric_kind, url, is_daily in endpoints:
+    headers = {"Authorization": f"Bearer {access_token}"}
+    daily: dict[str, dict[str, Any]] = defaultdict(dict)
+
+    steps_rollup_body = {
+        "range": {
+            "start": {"year": start_dt.year, "month": start_dt.month, "day": start_dt.day},
+            "end": {"year": end_dt.year, "month": end_dt.month, "day": end_dt.day},
+        },
+        "windowSizeDays": 1,
+    }
+
+    metric_specs = [
+        (
+            "steps",
+            "steps",
+            [
+                f'steps.interval.start_time >= "{start_iso}" AND steps.interval.start_time <= "{end_iso}"',
+                f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"',
+            ],
+            steps_rollup_body,
+        ),
+        (
+            "sleep",
+            "sleep",
+            [
+                f'sleep.interval.end_time >= "{start_iso}" AND sleep.interval.end_time <= "{end_iso}"',
+                f'interval.end_time >= "{start_iso}" AND interval.end_time <= "{end_iso}"',
+            ],
+            None,
+        ),
+        (
+            "daily_hrv",
+            "daily-heart-rate-variability",
+            [
+                f'daily_heart_rate_variability.date >= "{start_date_str}" AND daily_heart_rate_variability.date <= "{end_date_str}"',
+                f'date >= "{start_date_str}" AND date <= "{end_date_str}"',
+            ],
+            None,
+        ),
+        (
+            "daily_rhr",
+            "daily-resting-heart-rate",
+            [
+                f'daily_resting_heart_rate.date >= "{start_date_str}" AND daily_resting_heart_rate.date <= "{end_date_str}"',
+                f'date >= "{start_date_str}" AND date <= "{end_date_str}"',
+            ],
+            None,
+        ),
+        (
+            "daily_spo2",
+            "daily-oxygen-saturation",
+            [f'date >= "{start_date_str}" AND date <= "{end_date_str}"'],
+            None,
+        ),
+        (
+            "weight",
+            "weight",
+            [f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"'],
+            None,
+        ),
+    ]
+
+    diagnostics: dict[str, Any] = {}
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        for metric_kind, data_type, filters_to_try, rollup_body in metric_specs:
             try:
-                filter_expr = (
-                    f'date >= "{start_date_str}" AND date <= "{end_date_str}"'
-                    if is_daily
-                    else f'interval.endTime >= "{start_dt.isoformat()}" AND interval.endTime <= "{end_dt.isoformat()}"'
+                pts, diag = await _fetch_google_metric(
+                    client, headers, metric_kind, data_type, filters_to_try, rollup_body
                 )
-                r = await client.get(url, headers=headers, params={"filter": filter_expr})
-                if r.status_code != 200 and is_daily:
-                    r = await client.get(url, headers=headers)
-                if r.status_code == 401:
+                diagnostics[data_type] = diag
+                if diag.get("status_code") == 401:
                     with get_conn(settings.db_path) as conn:
                         conn.execute("UPDATE oauth_tokens SET needs_reauth = 1 WHERE provider = 'google_health'")
-                    return {"status": "needs_reauth", "message": "Google Health API Token abgelehnt – bitte neu verbinden."}
-                if r.status_code != 200:
-                    continue
-                data = r.json()
-                for dp in data.get("dataPoints", []):
-                    d_str = _extract_dp_date(dp)
-                    if not d_str:
-                        continue
-                    interval = dp.get("interval") or {}
-                    if metric_kind == "steps":
-                        steps_obj = dp.get("steps") if isinstance(dp.get("steps"), dict) else dp
-                        cnt = _to_float(steps_obj.get("count") or dp.get("count"))
-                        if cnt:
-                            daily[d_str]["steps"] = int((daily[d_str].get("steps") or 0) + cnt)
-                    elif metric_kind == "sleep":
-                        mins = _duration_minutes(interval.get("startTime"), interval.get("endTime"))
-                        if not mins and isinstance(dp.get("sleep"), dict):
-                            s_iv = dp["sleep"].get("interval") or {}
-                            mins = _duration_minutes(s_iv.get("startTime"), s_iv.get("endTime"))
-                        if mins:
-                            daily[d_str]["sleep_minutes"] = round((daily[d_str].get("sleep_minutes") or 0) + mins, 1)
-                    elif metric_kind == "daily_hrv":
-                        hrv_obj = dp.get("dailyHeartRateVariability") if isinstance(dp.get("dailyHeartRateVariability"), dict) else dp
-                        val = _to_float(
-                            hrv_obj.get("rmssd")
-                            or hrv_obj.get("rootMeanSquareOfSuccessiveDifferencesMilliseconds")
-                            or hrv_obj.get("rmssdMillis")
-                            or hrv_obj.get("value")
-                        )
-                        if val:
-                            daily[d_str]["hrv_rmssd"] = round(val, 1)
-                    elif metric_kind == "daily_rhr":
-                        rhr_obj = dp.get("dailyRestingHeartRate") if isinstance(dp.get("dailyRestingHeartRate"), dict) else dp
-                        val = _to_float(rhr_obj.get("beatsPerMinute") or rhr_obj.get("value"))
-                        if val:
-                            daily[d_str]["resting_hr"] = round(val, 1)
-            except Exception:
-                continue
+                    return {
+                        "status": "needs_reauth",
+                        "message": "Google Health API Token abgelehnt – bitte neu verbinden.",
+                        "diagnostics": diagnostics,
+                    }
+                if pts:
+                    parse_google_health_datapoints(metric_kind, pts, daily)
+            except Exception as exc:
+                diagnostics[data_type] = {"data_type": data_type, "error": str(exc)}
 
     updated = _upsert_health_days(settings.db_path, daily, source="google_health")
-    return {"status": "ok", "days_updated": updated}
+    diag_summary = ", ".join(
+        f"{dt}:{info.get('items_received', 0)}({info.get('status_code')})"
+        for dt, info in diagnostics.items()
+    )
+    return {
+        "status": "ok",
+        "days_updated": updated,
+        "message": f"{updated} Tage aktualisiert [{diag_summary}]",
+        "diagnostics": diagnostics,
+    }

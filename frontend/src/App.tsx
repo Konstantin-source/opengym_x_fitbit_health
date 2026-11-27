@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Activity, Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
 import { api } from "./api";
+import { PulseGymLogo } from "./components/PulseGymLogo";
 import type { DashboardOverview, TabKey } from "./types";
 import { CoachView } from "./views/CoachView";
 import { HealthView } from "./views/HealthView";
@@ -60,12 +61,10 @@ export const App: React.FC = () => {
     <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#0c1220] px-4 py-6">
-        <div className="flex items-center gap-2.5 px-2 mb-8">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-slate-950 font-bold shadow-lg shadow-emerald-500/20">
-            <Activity className="w-5 h-5" />
-          </div>
+        <div className="flex items-center gap-3 px-2 mb-8">
+          <PulseGymLogo size={38} />
           <div>
-            <div className="font-bold text-white leading-tight">PulseGym</div>
+            <div className="font-bold text-white leading-tight tracking-tight">PulseGym</div>
             <div className="text-[11px] text-slate-400">OpenGym × Fitbit × AI</div>
           </div>
         </div>
@@ -101,10 +100,8 @@ export const App: React.FC = () => {
         {/* Top Mobile/Desktop Bar */}
         <header className="sticky top-0 z-20 backdrop-blur-md bg-[#090d16]/85 border-b border-slate-800/70 px-4 py-3 flex items-center justify-between">
           <div className="flex items-center gap-2.5 md:hidden">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-500 flex items-center justify-center text-slate-950">
-              <Activity className="w-4 h-4" />
-            </div>
-            <span className="font-bold text-white">PulseGym</span>
+            <PulseGymLogo size={32} />
+            <span className="font-bold text-white tracking-tight">PulseGym</span>
           </div>
           <div className="hidden md:block text-sm font-medium text-slate-300">
             {navItems.find((n) => n.key === tab)?.label}

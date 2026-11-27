@@ -132,7 +132,7 @@ def _to_float(val: Any, default: float = 0.0) -> float:
 def _build_exercise_lookup(payload: dict[str, Any]) -> dict[str, tuple[str, str | None]]:
     """Build lookup map from exerciseId -> (name, primary_muscle)."""
     lookup: dict[str, tuple[str, str | None]] = {}
-    for key in ("exercises", "customExercises", "exerciseCatalogue", "catalogue"):
+    for key in ("exercises", "customExercises", "customEx", "exerciseCatalogue", "catalogue"):
         items = payload.get(key)
         if isinstance(items, dict):
             for ex_id, ex in items.items():
@@ -148,6 +148,14 @@ def _build_exercise_lookup(payload: dict[str, Any]) -> dict[str, tuple[str, str 
                     muscle = _extract_muscle_field(ex)
                     if ex_id:
                         lookup[ex_id] = (name, muscle)
+    # Also scan exOverrides if present
+    overrides = payload.get("exOverrides")
+    if isinstance(overrides, dict):
+        for ex_id, ex in overrides.items():
+            if isinstance(ex, dict) and str(ex_id) not in lookup:
+                name = str(ex.get("name") or ex.get("title") or ex_id)
+                muscle = _extract_muscle_field(ex)
+                lookup[str(ex_id)] = (name, muscle)
     return lookup
 
 
@@ -162,31 +170,75 @@ def _extract_muscle_field(ex: dict[str, Any]) -> str | None:
     return None
 
 
+_DATE_KEYS = (
+    "startedAt",
+    "startTime",
+    "completedAt",
+    "finishedAt",
+    "endedAt",
+    "date",
+    "ts",
+    "startMs",
+    "createdAt",
+    "timestamp",
+)
+
+
+def _score_workout_list(items: list[dict[str, Any]], key_name: str) -> tuple[int, int]:
+    """Score candidate arrays so actual logged workout history beats undated templates."""
+    dated_count = 0
+    logged_set_count = 0
+    for item in items:
+        if any(item.get(k) not in (None, "") for k in _DATE_KEYS):
+            dated_count += 1
+        exs = item.get("exercises") or item.get("items") or item.get("blocks") or item.get("entries") or []
+        if isinstance(exs, list):
+            for ex in exs:
+                if isinstance(ex, dict) and isinstance(ex.get("sets"), list):
+                    for s in ex["sets"]:
+                        if isinstance(s, dict) and (
+                            _to_float(s.get("reps") or s.get("repCount") or s.get("r"), 0) > 0
+                            or _to_float(s.get("weightKg") or s.get("weight") or s.get("kg") or s.get("w"), 0) > 0
+                        ):
+                            logged_set_count += 1
+                            break
+    bonus = 5 if key_name in ("history", "workoutHistory", "sessions", "logs", "completedWorkouts") else 0
+    return (dated_count * 10 + logged_set_count * 2 + bonus, len(items))
+
+
 def _extract_workouts_list(payload: Any) -> list[dict[str, Any]]:
-    """Defensively locate workout arrays in OpenGym state JSON or exports."""
+    """Defensively locate the best logged-workout array in OpenGym state JSON or exports."""
     if isinstance(payload, list):
         return [w for w in payload if isinstance(w, dict)]
     if not isinstance(payload, dict):
         return []
 
-    for key in ("workouts", "history", "workoutHistory", "sessions", "logs"):
-        candidate = payload.get(key)
-        if isinstance(candidate, list):
-            return [w for w in candidate if isinstance(w, dict)]
-        if isinstance(candidate, dict):
-            return [
-                {"id": k, **v} if isinstance(v, dict) else {"id": k}
-                for k, v in candidate.items()
-            ]
+    candidates: list[tuple[tuple[int, int], list[dict[str, Any]]]] = []
 
-    # Sometimes nested under state/data
+    def _collect(obj: dict[str, Any]) -> None:
+        for key in ("history", "workoutHistory", "sessions", "logs", "completedWorkouts", "workouts"):
+            val = obj.get(key)
+            items: list[dict[str, Any]] = []
+            if isinstance(val, list):
+                items = [w for w in val if isinstance(w, dict)]
+            elif isinstance(val, dict):
+                items = [
+                    {"id": k, **v} if isinstance(v, dict) else {"id": k}
+                    for k, v in val.items()
+                ]
+            if items:
+                candidates.append((_score_workout_list(items, key), items))
+
+    _collect(payload)
     for wrapper in ("state", "data"):
         nested = payload.get(wrapper)
         if isinstance(nested, dict):
-            found = _extract_workouts_list(nested)
-            if found:
-                return found
-    return []
+            _collect(nested)
+
+    if not candidates:
+        return []
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    return candidates[0][1]
 
 
 def _extract_body_logs(payload: dict[str, Any]) -> list[tuple[str, float, float | None]]:
@@ -219,16 +271,20 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
         started_raw = (
             w.get("startedAt")
             or w.get("startTime")
+            or w.get("completedAt")
+            or w.get("finishedAt")
             or w.get("date")
+            or w.get("ts")
+            or w.get("startMs")
             or w.get("createdAt")
             or w.get("timestamp")
         )
         started_at, date_str = _parse_iso_dt(started_raw)
 
-        ended_raw = w.get("endedAt") or w.get("endTime") or w.get("finishedAt")
+        ended_raw = w.get("endedAt") or w.get("endTime") or w.get("finishedAt") or w.get("completedAt")
         duration_min = _to_float(w.get("durationMin") or w.get("durationMinutes"), 0.0)
-        if duration_min <= 0 and w.get("duration"):
-            raw_dur = _to_float(w.get("duration"), 0.0)
+        if duration_min <= 0 and (w.get("duration") or w.get("durationSec") or w.get("durationMs")):
+            raw_dur = _to_float(w.get("duration") or w.get("durationSec") or w.get("durationMs"), 0.0)
             # OpenGym often stores duration in seconds or ms
             if raw_dur > 10000:
                 duration_min = round(raw_dur / 60000.0, 1)
@@ -257,12 +313,12 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
 
         # Extract exercises & sets
         sets_out: list[dict[str, Any]] = []
-        raw_exercises = w.get("exercises") or w.get("items") or w.get("blocks") or []
+        raw_exercises = w.get("exercises") or w.get("items") or w.get("blocks") or w.get("entries") or w.get("performedExercises") or []
         if isinstance(raw_exercises, list):
             for ex in raw_exercises:
                 if not isinstance(ex, dict):
                     continue
-                ex_id = str(ex.get("exerciseId") or ex.get("id") or ex.get("slug") or "")
+                ex_id = str(ex.get("exerciseId") or ex.get("exId") or ex.get("id") or ex.get("slug") or "")
                 looked_name, looked_muscle = ex_lookup.get(ex_id, ("", None))
                 ex_name = str(ex.get("name") or ex.get("exerciseName") or ex.get("title") or looked_name or ex_id or "Exercise").strip()
                 explicit_muscle = _extract_muscle_field(ex) or looked_muscle
@@ -276,17 +332,22 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
                         # Skip explicitly uncompleted sets if 'completed' flag is present and False
                         if s.get("completed") is False or s.get("done") is False:
                             continue
-                        reps = _to_float(s.get("reps") or s.get("repCount") or s.get("count"), 0.0)
+                        reps = _to_float(s.get("reps") or s.get("repCount") or s.get("r") or s.get("count"), 0.0)
                         weight_kg = _to_float(
                             s.get("weightKg")
                             or s.get("weight_kg")
                             or s.get("weight")
                             or s.get("kg")
+                            or s.get("w")
                             or s.get("load"),
                             0.0,
                         )
                         rpe = s.get("rpe") or s.get("RPE")
                         rpe_val = _to_float(rpe, 0.0) if rpe is not None else None
+                        if rpe_val is None and (s.get("rir") is not None or s.get("RIR") is not None):
+                            rir_val = _to_float(s.get("rir") if s.get("rir") is not None else s.get("RIR"), -1.0)
+                            if 0 <= rir_val <= 6:
+                                rpe_val = round(max(5.0, min(10.0, 10.0 - rir_val)), 1)
                         if rpe_val is not None and rpe_val <= 0:
                             rpe_val = None
                         set_type = str(s.get("type") or s.get("kind") or "").lower()
@@ -314,10 +375,12 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
             for s_idx, s in enumerate(w["sets"]):
                 if not isinstance(s, dict):
                     continue
+                if s.get("completed") is False or s.get("done") is False:
+                    continue
                 ex_name = str(s.get("exerciseName") or s.get("exercise") or "Exercise")
-                reps = _to_float(s.get("reps"), 0.0)
-                weight_kg = _to_float(s.get("weightKg") or s.get("weight"), 0.0)
-                is_warmup = 1 if s.get("isWarmup") else 0
+                reps = _to_float(s.get("reps") or s.get("r"), 0.0)
+                weight_kg = _to_float(s.get("weightKg") or s.get("weight") or s.get("kg") or s.get("w"), 0.0)
+                is_warmup = 1 if (s.get("isWarmup") or str(s.get("type") or "").lower() == "warmup") else 0
                 if reps <= 0 and weight_kg <= 0:
                     continue
                 sets_out.append(
@@ -333,6 +396,10 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
                         "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, reps),
                     }
                 )
+
+        # Skip undated routine templates that have no logged sets
+        if started_raw in (None, "") and not sets_out:
+            continue
 
         working_sets = [s for s in sets_out if not s["is_warmup"]]
         total_volume = round(sum(s["reps"] * max(s["weight_kg"], 1.0) for s in working_sets), 1)
@@ -368,12 +435,25 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
     return normalized_workouts, body_logs
 
 
-def persist_opengym_data(db_path: str, payload: Any, source_label: str = "opengym") -> dict[str, Any]:
+def persist_opengym_data(
+    db_path: str,
+    payload: Any,
+    source_label: str = "opengym",
+    replace_source_workouts: bool = False,
+) -> dict[str, Any]:
     """Parse and upsert OpenGym workouts and body weight logs into SQLite."""
     workouts, body_logs = parse_opengym_payload(payload)
     now_iso = datetime.now(timezone.utc).isoformat()
 
     with get_conn(db_path) as conn:
+        if replace_source_workouts and workouts:
+            fresh_ids = [w["id"] for w in workouts]
+            placeholders = ",".join("?" for _ in fresh_ids)
+            conn.execute(
+                f"DELETE FROM workouts WHERE source = 'opengym' AND id NOT IN ({placeholders})",
+                fresh_ids,
+            )
+
         for w in workouts:
             conn.execute(
                 """
@@ -510,7 +590,12 @@ def sync_from_opengym_dir(db_path: str, data_dir: str, preferred_user_id: str = 
                 )
             continue
 
-        res = persist_opengym_data(db_path, content, source_label="opengym_dir")
+        res = persist_opengym_data(
+            db_path,
+            content,
+            source_label="opengym_dir",
+            replace_source_workouts=(len(state_files) == 1),
+        )
         total_workouts += res["workouts_synced"]
         total_body += res["body_logs_synced"]
         files_read.append(sf.name)
@@ -522,3 +607,46 @@ def sync_from_opengym_dir(db_path: str, data_dir: str, preferred_user_id: str = 
         "body_logs_synced": total_body,
         "synced_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def inspect_opengym_dir(data_dir: str) -> dict[str, Any]:
+    """Return anonymized structural metadata of OpenGym DATA_DIR for debugging schema mismatches."""
+    base = Path(data_dir)
+    if not base.exists() or not base.is_dir():
+        return {"exists": False, "data_dir": data_dir, "files": []}
+
+    files_info: list[dict[str, Any]] = []
+    for p in sorted(base.glob("*.json")):
+        if p.name == "db.json":
+            files_info.append({"name": p.name, "size_bytes": p.stat().st_size, "skipped": True})
+            continue
+        entry: dict[str, Any] = {"name": p.name, "size_bytes": p.stat().st_size}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                entry["top_keys"] = sorted(data.keys())
+                counts: dict[str, Any] = {}
+                samples: dict[str, Any] = {}
+                for k, v in data.items():
+                    if isinstance(v, list):
+                        counts[k] = len(v)
+                        if v and isinstance(v[0], dict):
+                            samples[k] = sorted(v[0].keys())
+                            # Inspect nested exercises/sets keys for the first item
+                            ex_list = v[0].get("exercises") or v[0].get("items") or []
+                            if isinstance(ex_list, list) and ex_list and isinstance(ex_list[0], dict):
+                                samples[f"{k}[0].exercises[0]"] = sorted(ex_list[0].keys())
+                                st_list = ex_list[0].get("sets") or []
+                                if isinstance(st_list, list) and st_list and isinstance(st_list[0], dict):
+                                    samples[f"{k}[0].exercises[0].sets[0]"] = sorted(st_list[0].keys())
+                    elif isinstance(v, dict):
+                        counts[k] = f"dict({len(v)})"
+                entry["counts"] = counts
+                entry["sample_keys"] = samples
+            elif isinstance(data, list):
+                entry["top_type"] = f"list({len(data)})"
+        except Exception as exc:
+            entry["error"] = str(exc)
+        files_info.append(entry)
+
+    return {"exists": True, "data_dir": data_dir, "files": files_info}

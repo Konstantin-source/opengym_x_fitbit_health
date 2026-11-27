@@ -1,5 +1,6 @@
 import React from "react";
 import { Activity, ArrowRight, Flame, HeartPulse, Mic, Moon, Sparkles, TrendingUp, Zap } from "lucide-react";
+import { MetricInfo } from "../components/MetricInfo";
 import { ReadinessRing } from "../components/ReadinessRing";
 import type { DashboardOverview, TabKey } from "../types";
 
@@ -51,7 +52,10 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
 
       {/* Hero: Readiness + ACWR + Coach */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="glass-card rounded-2xl p-5 lg:col-span-5 flex flex-col items-center justify-between">
+        <div className="glass-card rounded-2xl p-5 lg:col-span-5 flex flex-col items-center justify-between relative">
+          <div className="absolute top-4 right-4">
+            <MetricInfo metric="readiness" />
+          </div>
           <ReadinessRing readiness={readiness} />
           <p className="text-xs sm:text-sm text-slate-300 text-center mt-3 leading-relaxed">
             {readiness.recommendation}
@@ -109,7 +113,9 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="glass-card rounded-2xl p-3.5">
               <div className="flex items-center justify-between text-slate-400 text-xs">
-                <span>ACWR (7d/28d)</span>
+                <span className="inline-flex items-center gap-1">
+                  ACWR <MetricInfo metric="acwr" />
+                </span>
                 <Activity className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.acwr || "—"}</div>

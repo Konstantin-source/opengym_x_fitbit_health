@@ -35,6 +35,7 @@ export const api = {
     return request<any>("/api/sync/health/import", { method: "POST", body: fd });
   },
   getSyncStatus: () => request<any>("/api/sync/status"),
+  getDiagnostics: (liveGoogle = true) => request<any>(`/api/sync/diagnostics?live_google=${liveGoogle}`),
   getGoogleAuthUrl: () => request<{ url: string }>("/api/sync/google/auth-url"),
   syncGoogleHealth: () => request<any>("/api/sync/google/sync", { method: "POST" }),
 

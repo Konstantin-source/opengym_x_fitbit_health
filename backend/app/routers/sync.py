@@ -17,7 +17,7 @@ from app.services.health_ingest import (
     ingest_health_payload,
     sync_google_health,
 )
-from app.services.opengym_sync import persist_opengym_data, sync_from_opengym_dir
+from app.services.opengym_sync import inspect_opengym_dir, persist_opengym_data, sync_from_opengym_dir
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
@@ -144,3 +144,19 @@ async def trigger_google_sync(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     return await sync_google_health(settings, days=days)
+
+
+@router.get("/diagnostics")
+async def get_sync_diagnostics(
+    live_google: bool = Query(default=False),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Inspect OpenGym schema structure and optionally run live Google Health endpoint diagnostics."""
+    opengym_info = inspect_opengym_dir(settings.opengym_data_dir)
+    google_diag = None
+    if live_google:
+        google_diag = await sync_google_health(settings, days=14)
+    return {
+        "opengym": opengym_info,
+        "google": google_diag,
+    }

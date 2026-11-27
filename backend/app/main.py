@@ -12,13 +12,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.database import init_db
+from app.database import get_conn, init_db
 from app.routers import coach, dashboard, sync
+from app.services.health_ingest import sync_google_health
 from app.services.opengym_sync import sync_from_opengym_dir
 
 
 async def _periodic_sync_loop() -> None:
-    """Periodically pull new OpenGym workouts from the read-only mounted directory."""
+    """Periodically pull new OpenGym workouts and Google Health data."""
     settings = get_settings()
     interval_sec = max(60, settings.sync_interval_minutes * 60)
     while True:
@@ -28,6 +29,13 @@ async def _periodic_sync_loop() -> None:
                 settings.opengym_data_dir,
                 settings.opengym_user_id,
             )
+            if settings.google_client_id and settings.google_client_secret:
+                with get_conn(settings.db_path) as conn:
+                    tok = conn.execute(
+                        "SELECT needs_reauth FROM oauth_tokens WHERE provider = 'google_health'"
+                    ).fetchone()
+                if tok and not tok["needs_reauth"]:
+                    await sync_google_health(settings, days=14)
         except Exception:
             pass
         await asyncio.sleep(interval_sec)

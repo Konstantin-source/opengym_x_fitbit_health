@@ -17,8 +17,13 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import get_settings
 from app.database import init_db
 from app.main import app
-from app.services.health_ingest import ingest_health_payload
-from app.services.opengym_sync import calculate_epley_1rm, map_muscle_group, sync_from_opengym_dir
+from app.services.health_ingest import ingest_health_payload, parse_google_health_datapoints
+from app.services.opengym_sync import (
+    calculate_epley_1rm,
+    map_muscle_group,
+    parse_opengym_payload,
+    sync_from_opengym_dir,
+)
 from app.services.science_engine import build_analytics_snapshot
 
 
@@ -174,3 +179,84 @@ def test_api_endpoints_and_demo_flow(isolated_env):
         )
         assert plan_resp.status_code == 200
         assert "Upper / Lower" in plan_resp.json()["recommended_split"]
+
+        diag_resp = client.get("/api/sync/diagnostics?live_google=false")
+        assert diag_resp.status_code == 200
+        assert "opengym" in diag_resp.json()
+
+
+def test_opengym_prefers_history_over_undated_templates():
+    payload = {
+        "customEx": [{"id": "c1", "name": "Bankdrücken KH", "muscleGroup": "chest"}],
+        "workouts": [
+            {"id": "tpl_1", "name": "C – Ganzkörper · Ausgewogen", "exercises": [{"exerciseId": "c1", "sets": []}]},
+        ],
+        "history": [
+            {
+                "id": "hist_1",
+                "name": "C – Ganzkörper · Ausgewogen",
+                "date": "2026-11-25",
+                "duration": 3600,
+                "exercises": [
+                    {
+                        "exerciseId": "c1",
+                        "sets": [
+                            {"type": "normal", "w": 30, "r": 10, "rir": 2, "completed": True},
+                            {"type": "normal", "w": 30, "r": 10, "rir": 2, "completed": True},
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    workouts, _ = parse_opengym_payload(payload)
+    assert len(workouts) == 1
+    assert workouts[0]["id"] == "hist_1"
+    assert workouts[0]["date"] == "2026-11-25"
+    assert workouts[0]["total_sets"] == 2
+    assert workouts[0]["total_volume_kg"] == 600.0
+    assert workouts[0]["rpe_avg"] == 8.0
+
+
+def test_google_health_v4_datapoint_parsing():
+    daily: dict[str, dict] = {"2026-11-26": {}}
+    parse_google_health_datapoints(
+        "sleep",
+        [
+            {
+                "sleep": {
+                    "interval": {"startTime": "2026-11-25T23:00:00Z", "endTime": "2026-11-26T06:30:00Z"},
+                    "stages": [
+                        {"stage": "DEEP", "interval": {"startTime": "2026-11-26T00:00:00Z", "endTime": "2026-11-26T01:30:00Z"}},
+                        {"stage": "REM", "interval": {"startTime": "2026-11-26T02:00:00Z", "endTime": "2026-11-26T03:45:00Z"}},
+                        {"stage": "LIGHT", "interval": {"startTime": "2026-11-26T03:45:00Z", "endTime": "2026-11-26T06:30:00Z"}},
+                    ],
+                }
+            }
+        ],
+        daily,
+    )
+    parse_google_health_datapoints(
+        "daily_hrv",
+        [{"dailyHeartRateVariability": {"date": "2026-11-26", "rootMeanSquareOfSuccessiveDifferences": 54.3}}],
+        daily,
+    )
+    parse_google_health_datapoints(
+        "daily_rhr",
+        [{"dailyRestingHeartRate": {"date": "2026-11-26", "rate": 64}}],
+        daily,
+    )
+    parse_google_health_datapoints(
+        "steps",
+        [{"interval": {"civilEndTime": "2026-11-26T18:00:00"}, "steps": {"count": 4200}}, {"interval": {"endTime": "2026-11-26T21:00:00Z"}, "steps": {"count": 3100}}],
+        daily,
+    )
+
+    row = daily["2026-11-26"]
+    assert row["sleep_minutes"] == 450.0
+    assert row["sleep_deep_min"] == 90.0
+    assert row["sleep_rem_min"] == 105.0
+    assert row["sleep_light_min"] == 165.0
+    assert row["hrv_rmssd"] == 54.3
+    assert row["resting_hr"] == 64.0
+    assert row["steps"] == 7300

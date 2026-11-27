@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Check, Copy, Database, Link2, RefreshCw, Smartphone, Trash2, Upload } from "lucide-react";
+import { Bug, Check, Copy, Database, Link2, RefreshCw, Smartphone, Trash2, Upload } from "lucide-react";
 import { api } from "../api";
 import type { DashboardOverview, UserProfile } from "../types";
 
@@ -14,6 +14,9 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh }) => {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [syncInfo, setSyncInfo] = useState<any>(null);
+  const [diagData, setDiagData] = useState<any>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
 
   useEffect(() => {
     setProfile(data.profile);
@@ -285,6 +288,59 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh }) => {
             ))
           )}
         </div>
+      </div>
+
+      {/* Live Diagnostics Panel */}
+      <div className="glass-card rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Bug className="w-4 h-4 text-amber-400" />
+              Diagnose (OpenGym Schema & Google Health API)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Prüft live die OpenGym-JSON-Struktur und alle Google Health Endpunkte (HTTP-Status & Feldnamen).
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={async () => {
+                setDiagBusy(true);
+                try {
+                  const res = await api.getDiagnostics(true);
+                  setDiagData(res);
+                  await onRefresh();
+                } catch (err: any) {
+                  setStatusMsg(`Diagnose Fehler: ${err.message}`);
+                } finally {
+                  setDiagBusy(false);
+                }
+              }}
+              disabled={diagBusy}
+              className="rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 px-3.5 py-2 text-xs font-medium cursor-pointer disabled:opacity-60"
+            >
+              {diagBusy ? "Prüfe..." : "Diagnose prüfen"}
+            </button>
+            {diagData && (
+              <button
+                onClick={async () => {
+                  await navigator.clipboard.writeText(JSON.stringify(diagData, null, 2));
+                  setDiagCopied(true);
+                  setTimeout(() => setDiagCopied(false), 1800);
+                }}
+                className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-3 py-2 text-xs inline-flex items-center gap-1 cursor-pointer"
+              >
+                {diagCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                JSON kopieren
+              </button>
+            )}
+          </div>
+        </div>
+        {diagData && (
+          <pre className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 text-[11px] text-slate-300 overflow-x-auto max-h-72">
+            {JSON.stringify(diagData, null, 2)}
+          </pre>
+        )}
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../api";
+import { MetricInfo } from "../components/MetricInfo";
 import type { DashboardOverview } from "../types";
 
 interface Props {
@@ -22,6 +23,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
   const { acwr, muscle_volume, muscle_recovery, e1rm_trends, recent_workouts } = data;
   const [selectedEx, setSelectedEx] = useState<string>(e1rm_trends[0]?.exercise_name || "");
   const [expandedWorkout, setExpandedWorkout] = useState<string | null>(null);
+  const [loadingWorkoutId, setLoadingWorkoutId] = useState<string | null>(null);
   const [workoutSets, setWorkoutSets] = useState<Record<string, any[]>>({});
 
   useEffect(() => {
@@ -39,11 +41,14 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
     }
     setExpandedWorkout(id);
     if (!workoutSets[id]) {
+      setLoadingWorkoutId(id);
       try {
         const res = await api.getWorkoutDetail(id);
-        setWorkoutSets((prev) => ({ ...prev, [id]: res.sets }));
+        setWorkoutSets((prev) => ({ ...prev, [id]: res.sets || [] }));
       } catch {
-        // ignore
+        setWorkoutSets((prev) => ({ ...prev, [id]: [] }));
+      } finally {
+        setLoadingWorkoutId((cur) => (cur === id ? null : cur));
       }
     }
   };
@@ -53,7 +58,10 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
       {/* Top scientific load cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="glass-card rounded-2xl p-4">
-          <div className="text-xs text-slate-400">ACWR (7d / 28d)</div>
+          <div className="text-xs text-slate-400 flex items-center justify-between">
+            <span>ACWR (7d / 28d)</span>
+            <MetricInfo metric="acwr" />
+          </div>
           <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.acwr || "—"}</div>
           <div className="text-xs text-emerald-300 mt-1">{acwr.label}</div>
         </div>
@@ -63,14 +71,20 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
           <div className="text-xs text-slate-400 mt-1">Chronisch Ø: {acwr.chronic_weekly_load}</div>
         </div>
         <div className="glass-card rounded-2xl p-4">
-          <div className="text-xs text-slate-400">Trainings-Monotonie</div>
+          <div className="text-xs text-slate-400 flex items-center justify-between">
+            <span>Trainings-Monotonie</span>
+            <MetricInfo metric="monotony" />
+          </div>
           <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.monotony}</div>
           <div className={`text-xs mt-1 ${acwr.monotony_warning ? "text-amber-300" : "text-slate-400"}`}>
             {acwr.monotony_warning ? "Zu eintönig (>2,0)" : "Gute Variation"}
           </div>
         </div>
         <div className="glass-card rounded-2xl p-4">
-          <div className="text-xs text-slate-400">Weekly Strain</div>
+          <div className="text-xs text-slate-400 flex items-center justify-between">
+            <span>Weekly Strain</span>
+            <MetricInfo metric="strain" />
+          </div>
           <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.strain}</div>
           <div className="text-xs text-slate-400 mt-1">Foster-Index</div>
         </div>
@@ -84,6 +98,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <Gauge className="w-4 h-4 text-emerald-400" />
                 Muskel-Regenerations-Heatmap
+                <MetricInfo metric="muscle_recovery" />
               </h3>
               <p className="text-xs text-slate-400">Zeitabstand × Satzvolumen × Fitbit-Readiness</p>
             </div>
@@ -121,6 +136,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
             <h3 className="text-base font-semibold text-white flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-cyan-400" />
               Wochenvolumen vs. MEV / MAV / MRV
+              <MetricInfo metric="mev_mrv" />
             </h3>
             <p className="text-xs text-slate-400">Effektive Arbeitssätze der letzten 7 Tage</p>
           </div>
@@ -169,6 +185,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
                 <Award className="w-4 h-4 text-amber-400" />
                 e1RM Progression (Epley)
+                <MetricInfo metric="e1rm" />
               </h3>
               {activeTrend && (
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -262,8 +279,10 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
                 </button>
                 {isOpen && (
                   <div className="px-4 pb-3 pt-1 border-t border-slate-800/80 text-xs space-y-1">
-                    {sets.length === 0 ? (
+                    {loadingWorkoutId === w.id ? (
                       <div className="text-slate-500">Lade Sätze...</div>
+                    ) : sets.length === 0 ? (
+                      <div className="text-slate-500">Keine Arbeitssätze in dieser Einheit gespeichert.</div>
                     ) : (
                       sets.map((s) => (
                         <div key={s.id} className="flex justify-between text-slate-300 py-0.5">
