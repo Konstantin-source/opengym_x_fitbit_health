@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Award, BarChart3, ChevronDown, ChevronUp, Dumbbell, Gauge } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Award, BarChart3, Check, ChevronDown, ChevronUp, Dumbbell, Gauge } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -22,15 +22,35 @@ interface Props {
 export const TrainingView: React.FC<Props> = ({ data }) => {
   const { acwr, muscle_volume, muscle_recovery, e1rm_trends, recent_workouts } = data;
   const [selectedEx, setSelectedEx] = useState<string>(e1rm_trends[0]?.exercise_name || "");
+  const [exMenuOpen, setExMenuOpen] = useState<boolean>(false);
   const [expandedWorkout, setExpandedWorkout] = useState<string | null>(null);
   const [loadingWorkoutId, setLoadingWorkoutId] = useState<string | null>(null);
   const [workoutSets, setWorkoutSets] = useState<Record<string, any[]>>({});
+  const exMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!selectedEx && e1rm_trends.length > 0) {
       setSelectedEx(e1rm_trends[0].exercise_name);
     }
   }, [e1rm_trends, selectedEx]);
+
+  useEffect(() => {
+    if (!exMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (exMenuRef.current && !exMenuRef.current.contains(e.target as Node)) {
+        setExMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exMenuOpen]);
 
   const activeTrend = e1rm_trends.find((t) => t.exercise_name === selectedEx) || e1rm_trends[0];
 
@@ -197,7 +217,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
 
       {/* e1RM & Weekly Load Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="glass-card rounded-2xl p-5 min-w-0 overflow-hidden">
+        <div className="glass-card rounded-2xl p-5 min-w-0">
           <div className="flex flex-col gap-2.5 mb-4 min-w-0">
             <div className="min-w-0">
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
@@ -211,18 +231,60 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
                 </p>
               )}
             </div>
-            {e1rm_trends.length > 0 && (
-              <select
-                value={activeTrend?.exercise_name || ""}
-                onChange={(e) => setSelectedEx(e.target.value)}
-                className="w-full max-w-full min-w-0 truncate rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 outline-none"
-              >
-                {e1rm_trends.map((t) => (
-                  <option key={t.exercise_name} value={t.exercise_name}>
-                    {t.exercise_name} {t.is_pr ? "★ PR" : ""}
-                  </option>
-                ))}
-              </select>
+            {e1rm_trends.length > 0 && activeTrend && (
+              <div ref={exMenuRef} className="relative w-full min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setExMenuOpen((o) => !o)}
+                  aria-expanded={exMenuOpen}
+                  className="w-full flex items-center justify-between gap-2 rounded-xl bg-slate-900/95 hover:bg-slate-800/90 border border-slate-700/80 px-3 py-2 text-xs text-slate-100 transition cursor-pointer"
+                >
+                  <span className="truncate text-left">
+                    {activeTrend.exercise_name}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                    {activeTrend.is_pr && (
+                      <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        ★ PR
+                      </span>
+                    )}
+                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${exMenuOpen ? "rotate-180" : ""}`} />
+                  </span>
+                </button>
+
+                {exMenuOpen && (
+                  <div className="absolute left-0 right-0 mt-1.5 z-30 max-h-64 overflow-y-auto rounded-xl bg-[#0c1322] border border-slate-700/90 shadow-2xl p-1 space-y-0.5">
+                    {e1rm_trends.map((t) => {
+                      const isSelected = t.exercise_name === activeTrend.exercise_name;
+                      return (
+                        <button
+                          key={t.exercise_name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedEx(t.exercise_name);
+                            setExMenuOpen(false);
+                          }}
+                          className={`w-full flex items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-xs text-left transition cursor-pointer ${
+                            isSelected
+                              ? "bg-emerald-500/15 text-emerald-200"
+                              : "text-slate-200 hover:bg-slate-800/80"
+                          }`}
+                        >
+                          <span className="whitespace-normal break-words leading-snug">{t.exercise_name}</span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0 mt-0.5">
+                            {t.is_pr && (
+                              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                ★ PR
+                              </span>
+                            )}
+                            {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
           <div className="h-56 w-full">
