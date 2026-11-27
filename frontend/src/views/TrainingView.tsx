@@ -1,0 +1,289 @@
+import React, { useEffect, useState } from "react";
+import { Award, BarChart3, ChevronDown, ChevronUp, Dumbbell, Gauge } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { api } from "../api";
+import type { DashboardOverview } from "../types";
+
+interface Props {
+  data: DashboardOverview;
+}
+
+export const TrainingView: React.FC<Props> = ({ data }) => {
+  const { acwr, muscle_volume, muscle_recovery, e1rm_trends, recent_workouts } = data;
+  const [selectedEx, setSelectedEx] = useState<string>(e1rm_trends[0]?.exercise_name || "");
+  const [expandedWorkout, setExpandedWorkout] = useState<string | null>(null);
+  const [workoutSets, setWorkoutSets] = useState<Record<string, any[]>>({});
+
+  useEffect(() => {
+    if (!selectedEx && e1rm_trends.length > 0) {
+      setSelectedEx(e1rm_trends[0].exercise_name);
+    }
+  }, [e1rm_trends, selectedEx]);
+
+  const activeTrend = e1rm_trends.find((t) => t.exercise_name === selectedEx) || e1rm_trends[0];
+
+  const toggleWorkout = async (id: string) => {
+    if (expandedWorkout === id) {
+      setExpandedWorkout(null);
+      return;
+    }
+    setExpandedWorkout(id);
+    if (!workoutSets[id]) {
+      try {
+        const res = await api.getWorkoutDetail(id);
+        setWorkoutSets((prev) => ({ ...prev, [id]: res.sets }));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Top scientific load cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400">ACWR (7d / 28d)</div>
+          <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.acwr || "—"}</div>
+          <div className="text-xs text-emerald-300 mt-1">{acwr.label}</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400">Akut-Last (7d)</div>
+          <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.acute_load}</div>
+          <div className="text-xs text-slate-400 mt-1">Chronisch Ø: {acwr.chronic_weekly_load}</div>
+        </div>
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400">Trainings-Monotonie</div>
+          <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.monotony}</div>
+          <div className={`text-xs mt-1 ${acwr.monotony_warning ? "text-amber-300" : "text-slate-400"}`}>
+            {acwr.monotony_warning ? "Zu eintönig (>2,0)" : "Gute Variation"}
+          </div>
+        </div>
+        <div className="glass-card rounded-2xl p-4">
+          <div className="text-xs text-slate-400">Weekly Strain</div>
+          <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.strain}</div>
+          <div className="text-xs text-slate-400 mt-1">Foster-Index</div>
+        </div>
+      </div>
+
+      {/* Muscle Recovery Heatmap + MEV/MAV/MRV Volume */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="glass-card rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-emerald-400" />
+                Muskel-Regenerations-Heatmap
+              </h3>
+              <p className="text-xs text-slate-400">Zeitabstand × Satzvolumen × Fitbit-Readiness</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5">
+            {muscle_recovery.map((m) => {
+              const barColor =
+                m.state === "ready"
+                  ? "bg-emerald-500"
+                  : m.state === "recovering"
+                  ? "bg-amber-400"
+                  : "bg-rose-500";
+              return (
+                <div key={m.muscle} className="rounded-xl bg-slate-900/75 border border-slate-800/80 p-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-100">{m.label}</span>
+                    <span className="tabular-nums font-semibold text-white">{m.recovery_pct}%</span>
+                  </div>
+                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden mt-2">
+                    <div className={`h-full rounded-full ${barColor}`} style={{ width: `${m.recovery_pct}%` }} />
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-1.5 flex justify-between">
+                    <span>{m.days_since_trained !== null ? `vor ${m.days_since_trained}d` : "Frisch"}</span>
+                    {m.reported_sore && <span className="text-rose-300">Muskelkater</span>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-2xl p-5">
+          <div className="mb-3">
+            <h3 className="text-base font-semibold text-white flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-cyan-400" />
+              Wochenvolumen vs. MEV / MAV / MRV
+            </h3>
+            <p className="text-xs text-slate-400">Effektive Arbeitssätze der letzten 7 Tage</p>
+          </div>
+          <div className="space-y-2.5">
+            {muscle_volume.map((mv) => {
+              const pct = Math.min(100, Math.round((mv.sets_7d / mv.mrv) * 100));
+              const badgeColor =
+                mv.status === "optimal"
+                  ? "text-emerald-300"
+                  : mv.status === "high"
+                  ? "text-cyan-300"
+                  : mv.status === "over_mrv"
+                  ? "text-rose-300"
+                  : "text-amber-300";
+              const barColor =
+                mv.status === "optimal"
+                  ? "bg-emerald-500"
+                  : mv.status === "high"
+                  ? "bg-cyan-400"
+                  : mv.status === "over_mrv"
+                  ? "bg-rose-500"
+                  : "bg-amber-400";
+              return (
+                <div key={mv.muscle}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="text-slate-200 font-medium">{mv.label}</span>
+                    <span className={`tabular-nums ${badgeColor}`}>
+                      {mv.sets_7d} Sätze <span className="text-slate-500">(MEV {mv.mev} / MRV {mv.mrv})</span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-slate-800/90 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* e1RM & Weekly Load Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="glass-card rounded-2xl p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                <Award className="w-4 h-4 text-amber-400" />
+                e1RM Progression (Epley)
+              </h3>
+              {activeTrend && (
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Aktuell: <span className="text-white font-semibold">{activeTrend.latest_e1rm} kg</span> · Best: {activeTrend.best_e1rm} kg ({activeTrend.delta_pct >= 0 ? "+" : ""}{activeTrend.delta_pct}%)
+                </p>
+              )}
+            </div>
+            {e1rm_trends.length > 0 && (
+              <select
+                value={activeTrend?.exercise_name || ""}
+                onChange={(e) => setSelectedEx(e.target.value)}
+                className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 outline-none"
+              >
+                {e1rm_trends.map((t) => (
+                  <option key={t.exercise_name} value={t.exercise_name}>
+                    {t.exercise_name} {t.is_pr ? "★ PR" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="h-56 w-full">
+            {activeTrend ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={activeTrend.history}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                  <XAxis dataKey="date" tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(v) => String(v).slice(5)} />
+                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} domain={["auto", "auto"]} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: 12, fontSize: 12 }}
+                  />
+                  <Line type="monotone" dataKey="e1rm" name="e1RM (kg)" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                Mindestens 2 Einheiten pro Übung für e1RM-Trend nötig.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-2xl p-5">
+          <h3 className="text-base font-semibold text-white mb-1">Wöchentliche Trainingslast (6 Wochen)</h3>
+          <p className="text-xs text-slate-400 mb-4">Session-Load Verlauf für ACWR-Kontrolle</p>
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={acwr.weekly_series}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                <XAxis dataKey="week" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <Tooltip
+                  contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: 12, fontSize: 12 }}
+                />
+                <Bar dataKey="load" name="Load" fill="#06b6d4" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Workout History */}
+      <div className="glass-card rounded-2xl p-5">
+        <h3 className="text-base font-semibold text-white flex items-center gap-2 mb-3">
+          <Dumbbell className="w-4 h-4 text-emerald-400" />
+          OpenGym Einheiten
+        </h3>
+        <div className="space-y-2">
+          {recent_workouts.length === 0 && (
+            <p className="text-xs text-slate-400">Keine Workouts vorhanden.</p>
+          )}
+          {recent_workouts.map((w) => {
+            const isOpen = expandedWorkout === w.id;
+            const sets = workoutSets[w.id] || [];
+            return (
+              <div key={w.id} className="rounded-xl bg-slate-900/75 border border-slate-800/80 overflow-hidden">
+                <button
+                  onClick={() => toggleWorkout(w.id)}
+                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-800/40 transition cursor-pointer"
+                >
+                  <div>
+                    <div className="text-sm font-medium text-white">{w.title}</div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {w.date} · {Math.round(w.duration_min)} Min · {w.total_sets} Sätze · {Math.round(w.total_volume_kg).toLocaleString("de-DE")} kg
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-cyan-300">
+                    <span className="hidden sm:inline">Load {Math.round(w.session_load)}</span>
+                    {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </div>
+                </button>
+                {isOpen && (
+                  <div className="px-4 pb-3 pt-1 border-t border-slate-800/80 text-xs space-y-1">
+                    {sets.length === 0 ? (
+                      <div className="text-slate-500">Lade Sätze...</div>
+                    ) : (
+                      sets.map((s) => (
+                        <div key={s.id} className="flex justify-between text-slate-300 py-0.5">
+                          <span>
+                            {s.exercise_name}{" "}
+                            {s.is_warmup ? <span className="text-slate-500">(Warmup)</span> : null}
+                          </span>
+                          <span className="tabular-nums font-medium">
+                            {s.weight_kg} kg × {s.reps} {s.estimated_1rm > 0 ? `(e1RM ${s.estimated_1rm})` : ""}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

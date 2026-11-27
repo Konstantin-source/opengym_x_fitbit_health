@@ -1,0 +1,47 @@
+name: pulsegym
+
+services:
+  pulsegym:
+    build: .
+    # Alternativ fuer Portainer Git-Stack oder fertiges Image:
+    # image: pulsegym:latest
+    container_name: pulsegym
+    restart: unless-stopped
+
+    ports:
+      # Empfohlen mit Tailscale Serve (HTTPS fuer Handy-Mikrofon & PWA):
+      - "127.0.0.1:8686:8686"
+      # Falls direkter Zugriff per Tailscale-IP ohne Tailscale Serve gewuenscht ist:
+      # - "8686:8686"
+
+    environment:
+      PORT: "8686"
+      DB_PATH: /data/pulsegym.db
+      OPENGYM_DATA_DIR: /opengym-data
+      # Optional: falls mehrere User in OpenGym existieren, spezifische User-ID eintragen
+      OPENGYM_USER_ID: ${OPENGYM_USER_ID:-}
+      SYNC_INTERVAL_MINUTES: ${SYNC_INTERVAL_MINUTES:-15}
+
+      # Webhook-Schutz fuer Android Health Connect (Bearer Token)
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-me-to-a-long-random-secret}
+
+      # OpenAI API (Speech-to-Text & KI-Trainingscoach)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_TRANSCRIBE_MODEL: ${OPENAI_TRANSCRIBE_MODEL:-gpt-4o-transcribe}
+      OPENAI_COACH_MODEL: ${OPENAI_COACH_MODEL:-gpt-4o-mini}
+
+      # Optional: Google Health API OAuth 2.0 (falls zusaetzlich zum Webhook genutzt)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://server.tail2d2f40.ts.net:8686/api/sync/google/callback}
+
+    volumes:
+      - /opt/pulsegym/data:/data
+      # Read-only Mount des bestehenden OpenGym-Datenverzeichnisses:
+      - /opt/openGym/data:/opengym-data:ro
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8686/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

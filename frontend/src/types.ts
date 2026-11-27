@@ -1,0 +1,173 @@
+export type TabKey = "today" | "training" | "health" | "coach" | "settings";
+
+export interface ReadinessFactor {
+  value: number | null;
+  baseline?: number | null;
+  z?: number;
+  score: number;
+  unit: string;
+  mood?: number;
+  energy?: number;
+  soreness?: number;
+  stress?: number;
+}
+
+export interface ReadinessData {
+  score: number | null;
+  zone: "push" | "normal" | "reduce" | "recover" | "no_data";
+  label: string;
+  recommendation: string;
+  factors: Record<string, ReadinessFactor>;
+  latest_date: string | null;
+}
+
+export interface AcwrData {
+  acwr: number;
+  zone: "undertraining" | "sweet_spot" | "caution" | "danger" | "no_data";
+  label: string;
+  acute_load: number;
+  chronic_weekly_load: number;
+  monotony: number;
+  strain: number;
+  monotony_warning: boolean;
+  weekly_series: { week: string; load: number }[];
+}
+
+export interface MuscleVolumeItem {
+  muscle: string;
+  label: string;
+  sets_7d: number;
+  mev: number;
+  mav: number;
+  mrv: number;
+  status: "below_mev" | "optimal" | "high" | "over_mrv";
+}
+
+export interface MuscleRecoveryItem {
+  muscle: string;
+  label: string;
+  recovery_pct: number;
+  state: "ready" | "recovering" | "fatigued";
+  days_since_trained: number | null;
+  reported_sore: boolean;
+}
+
+export interface E1rmTrend {
+  exercise_name: string;
+  latest_e1rm: number;
+  best_e1rm: number;
+  delta_pct: number;
+  is_pr: boolean;
+  status: "improving" | "plateau" | "declining";
+  sessions: number;
+  history: { date: string; e1rm: number }[];
+}
+
+export interface CorrelationInsight {
+  id: string;
+  title: string;
+  correlation_r: number | null;
+  strength: string;
+  description: string;
+}
+
+export interface HealthDay {
+  date: string;
+  source: string;
+  sleep_minutes: number | null;
+  sleep_deep_min: number | null;
+  sleep_rem_min: number | null;
+  sleep_light_min: number | null;
+  sleep_score: number | null;
+  hrv_rmssd: number | null;
+  resting_hr: number | null;
+  steps: number | null;
+  active_minutes: number | null;
+  calories_active: number | null;
+  spo2_pct: number | null;
+  respiratory_rate: number | null;
+  weight_kg: number | null;
+}
+
+export interface WorkoutSummary {
+  id: string;
+  source: string;
+  started_at: string;
+  date: string;
+  duration_min: number;
+  title: string;
+  notes: string | null;
+  total_volume_kg: number;
+  total_sets: number;
+  session_load: number;
+  rpe_avg: number | null;
+}
+
+export interface CheckinItem {
+  id: number;
+  created_at: string;
+  date: string;
+  transcript: string;
+  mood: number | null;
+  energy: number | null;
+  soreness: number | null;
+  stress: number | null;
+  sore_muscles: string[];
+  pain_flags: string[];
+  available_days_week: number | null;
+  tags: string[];
+  summary: string | null;
+  daily_recommendation: string | null;
+  model_used: string | null;
+}
+
+export interface CoachPlan {
+  id?: number;
+  created_at: string;
+  week_start: string;
+  recommended_split: string;
+  rationale: string;
+  volume_adjustments: Record<string, string>;
+  days: { day: string; session: string; focus: string; intensity: string }[];
+  model_used?: string;
+}
+
+export interface UserProfile {
+  goal: string;
+  experience_level: string;
+  preferred_days_per_week: number;
+  session_duration_min: number;
+  injuries_notes: string;
+  sleep_target_hours: number;
+}
+
+export interface SyncLogItem {
+  source: string;
+  status: string;
+  records_synced: number;
+  message: string | null;
+  synced_at: string;
+}
+
+export interface DashboardOverview {
+  readiness: ReadinessData;
+  acwr: AcwrData;
+  muscle_volume: MuscleVolumeItem[];
+  muscle_recovery: MuscleRecoveryItem[];
+  e1rm_trends: E1rmTrend[];
+  correlations: CorrelationInsight[];
+  latest_health: HealthDay | null;
+  health_series: HealthDay[];
+  recent_workouts: WorkoutSummary[];
+  latest_checkin: CheckinItem | null;
+  latest_plan: CoachPlan | null;
+  profile: UserProfile;
+  sync_logs: SyncLogItem[];
+  integrations: {
+    openai_configured: boolean;
+    opengym_dir: string;
+    google_configured: boolean;
+    google_connected: boolean;
+    google_needs_reauth: boolean;
+  };
+}
