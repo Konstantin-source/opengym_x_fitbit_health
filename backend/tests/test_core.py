@@ -260,3 +260,72 @@ def test_google_health_v4_datapoint_parsing():
     assert row["hrv_rmssd"] == 54.3
     assert row["resting_hr"] == 64.0
     assert row["steps"] == 7300
+
+    # Official Google Health v4 averageHeartRateVariabilityMilliseconds field
+    daily_v4: dict[str, dict] = {}
+    parse_google_health_datapoints(
+        "daily_hrv",
+        [
+            {
+                "dailyHeartRateVariability": {
+                    "date": {"year": 2026, "month": 11, "day": 27},
+                    "averageHeartRateVariabilityMilliseconds": 41.8,
+                }
+            }
+        ],
+        daily_v4,
+    )
+    assert daily_v4["2026-11-27"]["hrv_rmssd"] == 41.8
+
+
+def test_opengym_compact_schema_dates_duration_and_catalogue(isolated_env):
+    db_file, _ = isolated_env
+    payload = {
+        "unit": "kg",
+        "customEx": [{"id": "custom_1", "n": "Kabel-Seitheben", "muscleGroup": "side-delts"}],
+        "bodyweight": [{"d": "2026-11-24", "ins": [{"w": 81.4, "at": "07:15"}]}],
+        "workouts": [
+            {
+                "id": "wk_old",
+                "name": "C – Ganzkörper · Ausgewogen",
+                "d": "2026-11-10",
+                "start": 1794326400000,
+                "end": 1794330900000,  # +75 min
+                "entries": [
+                    {"id": "0314", "sets": [{"w": 28, "r": 10, "done": True}]},
+                    {"id": "custom_1", "sets": [{"w": 10, "r": 14, "done": True}]},
+                ],
+            },
+            {
+                "id": "wk_recent",
+                "name": "C – Ganzkörper · Ausgewogen",
+                "d": "2026-11-25",
+                "start": 1795622400000,
+                "end": 1795626000000,  # +60 min
+                "entries": [
+                    {
+                        "id": "0314",
+                        "sets": [
+                            {"w": 15, "r": 10, "wu": True, "done": True},
+                            {"w": 30, "r": 10, "done": True},
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+
+    extra_lookup = {"0314": ("Bankdrücken auf der Schrägbank mit Kurzhantel", "chest")}
+    workouts, body_logs = parse_opengym_payload(payload, extra_lookup=extra_lookup)
+    assert len(workouts) == 2
+    assert workouts[0]["date"] == "2026-11-10"
+    assert workouts[0]["duration_min"] == 75.0
+    assert workouts[0]["sets"][0]["exercise_name"] == "Bankdrücken auf der Schrägbank mit Kurzhantel"
+    assert workouts[0]["sets"][0]["muscle_group"] == "chest"
+    assert workouts[0]["sets"][1]["exercise_name"] == "Kabel-Seitheben"
+    assert workouts[0]["sets"][1]["muscle_group"] == "shoulders"
+
+    assert workouts[1]["date"] == "2026-11-25"
+    assert workouts[1]["duration_min"] == 60.0
+    assert workouts[1]["total_sets"] == 1  # warmup excluded
+    assert body_logs == [("2026-11-24", 81.4, None)]

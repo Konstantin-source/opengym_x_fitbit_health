@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS user_profile (
     sleep_target_hours REAL NOT NULL DEFAULT 7.5,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS exercise_catalogue (
+    id TEXT PRIMARY KEY,
+    name_de TEXT,
+    name_en TEXT,
+    muscle_group TEXT NOT NULL DEFAULT 'other',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 

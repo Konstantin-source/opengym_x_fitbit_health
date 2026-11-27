@@ -495,13 +495,14 @@ def parse_google_health_datapoints(
         d_str = _extract_google_dp_date(dp)
         if not d_str:
             continue
+        day_bucket = daily.setdefault(d_str, {})
         interval = dp.get("interval") or {}
 
         if metric_kind == "steps":
             steps_obj = dp.get("steps") if isinstance(dp.get("steps"), dict) else dp
             cnt = _to_float(steps_obj.get("count") or dp.get("count"))
             if cnt is not None and cnt >= 0:
-                daily[d_str]["steps"] = int((daily[d_str].get("steps") or 0) + cnt)
+                day_bucket["steps"] = int((day_bucket.get("steps") or 0) + cnt)
 
         elif metric_kind == "sleep":
             sleep_obj = dp.get("sleep") if isinstance(dp.get("sleep"), dict) else {}
@@ -514,7 +515,7 @@ def parse_google_health_datapoints(
             if not mins and summary.get("minutesAsleep") is not None:
                 mins = _to_float(summary.get("minutesAsleep"))
             if mins and mins > 0:
-                daily[d_str]["sleep_minutes"] = round((daily[d_str].get("sleep_minutes") or 0.0) + mins, 1)
+                day_bucket["sleep_minutes"] = round((day_bucket.get("sleep_minutes") or 0.0) + mins, 1)
 
             stages = sleep_obj.get("stages") or dp.get("stages") or []
             if isinstance(stages, list):
@@ -530,16 +531,18 @@ def parse_google_health_datapoints(
                         continue
                     stage_name = str(st.get("stage") or st.get("type") or "").upper()
                     if "DEEP" in stage_name:
-                        daily[d_str]["sleep_deep_min"] = round((daily[d_str].get("sleep_deep_min") or 0.0) + st_mins, 1)
+                        day_bucket["sleep_deep_min"] = round((day_bucket.get("sleep_deep_min") or 0.0) + st_mins, 1)
                     elif "REM" in stage_name:
-                        daily[d_str]["sleep_rem_min"] = round((daily[d_str].get("sleep_rem_min") or 0.0) + st_mins, 1)
+                        day_bucket["sleep_rem_min"] = round((day_bucket.get("sleep_rem_min") or 0.0) + st_mins, 1)
                     elif "LIGHT" in stage_name:
-                        daily[d_str]["sleep_light_min"] = round((daily[d_str].get("sleep_light_min") or 0.0) + st_mins, 1)
+                        day_bucket["sleep_light_min"] = round((day_bucket.get("sleep_light_min") or 0.0) + st_mins, 1)
 
         elif metric_kind == "daily_hrv":
             hrv_obj = dp.get("dailyHeartRateVariability") if isinstance(dp.get("dailyHeartRateVariability"), dict) else dp
             val = _to_float(
-                hrv_obj.get("rootMeanSquareOfSuccessiveDifferences")
+                hrv_obj.get("averageHeartRateVariabilityMilliseconds")
+                or hrv_obj.get("deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds")
+                or hrv_obj.get("rootMeanSquareOfSuccessiveDifferences")
                 or hrv_obj.get("rmssd")
                 or hrv_obj.get("rootMeanSquareOfSuccessiveDifferencesMilliseconds")
                 or hrv_obj.get("deepSleepRootMeanSquareOfSuccessiveDifferences")
@@ -547,13 +550,13 @@ def parse_google_health_datapoints(
                 or hrv_obj.get("value")
             )
             if val is not None and val > 0:
-                daily[d_str]["hrv_rmssd"] = round(val, 1)
+                day_bucket["hrv_rmssd"] = round(val, 1)
 
         elif metric_kind == "daily_rhr":
             rhr_obj = dp.get("dailyRestingHeartRate") if isinstance(dp.get("dailyRestingHeartRate"), dict) else dp
             val = _to_float(rhr_obj.get("beatsPerMinute") or rhr_obj.get("rate") or rhr_obj.get("value"))
             if val is not None and val > 0:
-                daily[d_str]["resting_hr"] = round(val, 1)
+                day_bucket["resting_hr"] = round(val, 1)
 
         elif metric_kind == "daily_spo2":
             spo2_obj = dp.get("dailyOxygenSaturation") if isinstance(dp.get("dailyOxygenSaturation"), dict) else dp
@@ -561,13 +564,13 @@ def parse_google_health_datapoints(
             if val is not None and val > 0:
                 if val <= 1.0:
                     val *= 100.0
-                daily[d_str]["spo2_pct"] = round(val, 1)
+                day_bucket["spo2_pct"] = round(val, 1)
 
         elif metric_kind == "weight":
             w_obj = dp.get("weight") if isinstance(dp.get("weight"), dict) else dp
             val = _to_float(w_obj.get("weightKilograms") or w_obj.get("kilograms") or w_obj.get("kg") or w_obj.get("value"))
             if val is not None and val > 0:
-                daily[d_str]["weight_kg"] = round(val, 2)
+                day_bucket["weight_kg"] = round(val, 2)
 
 
 async def _fetch_google_metric(
@@ -656,6 +659,12 @@ async def _fetch_google_metric(
                 diag["items_received"] = len(collected)
                 if collected and isinstance(collected[0], dict):
                     diag["sample_keys"] = sorted(collected[0].keys())
+                    nested_keys: dict[str, list[str]] = {}
+                    for k, v in collected[0].items():
+                        if isinstance(v, dict):
+                            nested_keys[k] = sorted(v.keys())
+                    if nested_keys:
+                        diag["sample_value_keys"] = nested_keys
                 diag["error"] = None
                 return collected, diag
             diag["error"] = last_err

@@ -10,7 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.database import get_conn
+
+OPENGYM_CATALOGUE_BASE = "https://raw.githubusercontent.com/DuarteSantos8/openGym/main/catalogue"
+_DE_I18N_CACHE: dict[str, str] | None = None
 
 MUSCLE_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("hamstrings", ("romanian", "rdl", "leg curl", "hamstring", "good morning", "beinbeuger", "beuger", "gestrecktes kreuzheben", "rumänisches kreuzheben")),
@@ -28,11 +33,15 @@ MUSCLE_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
 MUSCLE_SYNONYMS: dict[str, str] = {
     "pectorals": "chest",
     "chest": "chest",
+    "upper-chest": "chest",
     "brust": "chest",
     "lats": "back",
     "upper back": "back",
+    "upper-back": "back",
     "middle back": "back",
+    "mid-back": "back",
     "lower back": "back",
+    "lower-back": "back",
     "traps": "back",
     "back": "back",
     "rücken": "back",
@@ -40,20 +49,30 @@ MUSCLE_SYNONYMS: dict[str, str] = {
     "quads": "quads",
     "legs": "quads",
     "beine": "quads",
+    "adductors": "quads",
     "hamstrings": "hamstrings",
     "glutes": "glutes",
+    "abductors": "glutes",
     "shoulders": "shoulders",
     "delts": "shoulders",
     "deltoids": "shoulders",
+    "front-delts": "shoulders",
+    "front delts": "shoulders",
+    "side-delts": "shoulders",
+    "lateral-delts": "shoulders",
+    "rear-delts": "shoulders",
+    "rear delts": "shoulders",
     "schulter": "shoulders",
     "biceps": "biceps",
     "bizeps": "biceps",
+    "forearms": "biceps",
     "triceps": "triceps",
     "trizeps": "triceps",
     "calves": "calves",
     "waden": "calves",
     "abdominals": "core",
     "abs": "core",
+    "obliques": "core",
     "core": "core",
     "bauch": "core",
 }
@@ -137,14 +156,14 @@ def _build_exercise_lookup(payload: dict[str, Any]) -> dict[str, tuple[str, str 
         if isinstance(items, dict):
             for ex_id, ex in items.items():
                 if isinstance(ex, dict):
-                    name = str(ex.get("name") or ex.get("title") or ex_id)
+                    name = str(ex.get("n") or ex.get("name") or ex.get("title") or ex_id)
                     muscle = _extract_muscle_field(ex)
                     lookup[str(ex_id)] = (name, muscle)
         elif isinstance(items, list):
             for ex in items:
                 if isinstance(ex, dict):
-                    ex_id = str(ex.get("id") or ex.get("exerciseId") or ex.get("slug") or ex.get("name") or "")
-                    name = str(ex.get("name") or ex.get("title") or ex_id)
+                    ex_id = str(ex.get("id") or ex.get("exerciseId") or ex.get("slug") or ex.get("n") or ex.get("name") or "")
+                    name = str(ex.get("n") or ex.get("name") or ex.get("title") or ex_id)
                     muscle = _extract_muscle_field(ex)
                     if ex_id:
                         lookup[ex_id] = (name, muscle)
@@ -153,14 +172,19 @@ def _build_exercise_lookup(payload: dict[str, Any]) -> dict[str, tuple[str, str 
     if isinstance(overrides, dict):
         for ex_id, ex in overrides.items():
             if isinstance(ex, dict) and str(ex_id) not in lookup:
-                name = str(ex.get("name") or ex.get("title") or ex_id)
+                name = str(ex.get("n") or ex.get("name") or ex.get("title") or ex_id)
                 muscle = _extract_muscle_field(ex)
                 lookup[str(ex_id)] = (name, muscle)
     return lookup
 
 
 def _extract_muscle_field(ex: dict[str, Any]) -> str | None:
-    for key in ("muscleGroup", "primaryMuscle", "muscle", "target", "category"):
+    mmap = ex.get("muscleMap")
+    if isinstance(mmap, dict):
+        prim = mmap.get("primaries")
+        if isinstance(prim, list) and prim:
+            return str(prim[0])
+    for key in ("muscleGroup", "primaryMuscle", "muscle", "target", "bodyPart", "category"):
         val = ex.get(key)
         if isinstance(val, str) and val.strip():
             return val.strip()
@@ -170,13 +194,106 @@ def _extract_muscle_field(ex: dict[str, Any]) -> str | None:
     return None
 
 
+def _load_de_i18n(client: httpx.Client) -> dict[str, str]:
+    """Download and cache openGym German exercise name translations."""
+    global _DE_I18N_CACHE
+    if _DE_I18N_CACHE is not None:
+        return _DE_I18N_CACHE
+    try:
+        r = client.get(f"{OPENGYM_CATALOGUE_BASE}/i18n/de.json")
+        if r.status_code == 200:
+            raw = r.json()
+            if isinstance(raw, dict):
+                _DE_I18N_CACHE = {
+                    str(k): str(v.get("name") or "")
+                    for k, v in raw.items()
+                    if isinstance(v, dict) and v.get("name")
+                }
+                return _DE_I18N_CACHE
+    except Exception:
+        pass
+    _DE_I18N_CACHE = {}
+    return _DE_I18N_CACHE
+
+
+def resolve_opengym_catalogue_ids(
+    db_path: str,
+    exercise_ids: set[str],
+    fetch_remote: bool = True,
+) -> dict[str, tuple[str, str | None]]:
+    """Resolve openGym catalogue IDs (e.g. '0314', '2267') via SQLite cache + GitHub catalogue."""
+    clean_ids = {eid.strip() for eid in exercise_ids if eid and eid.strip()}
+    if not clean_ids:
+        return {}
+
+    resolved: dict[str, tuple[str, str | None]] = {}
+    with get_conn(db_path) as conn:
+        placeholders = ",".join("?" for _ in clean_ids)
+        rows = conn.execute(
+            f"SELECT id, name_de, name_en, muscle_group FROM exercise_catalogue WHERE id IN ({placeholders})",
+            list(clean_ids),
+        ).fetchall()
+        for r in rows:
+            name = r["name_de"] or r["name_en"] or r["id"]
+            resolved[r["id"]] = (name, r["muscle_group"])
+
+    missing = sorted(cid for cid in clean_ids if cid not in resolved)
+    if not missing or not fetch_remote:
+        return resolved
+
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            de_names = _load_de_i18n(client)
+            to_store: list[tuple[str, str | None, str | None, str]] = []
+            for cid in missing[:60]:
+                try:
+                    resp = client.get(f"{OPENGYM_CATALOGUE_BASE}/exercises/{cid}.json")
+                    if resp.status_code != 200:
+                        continue
+                    ex_data = resp.json()
+                    if not isinstance(ex_data, dict):
+                        continue
+                    name_en = str(ex_data.get("name") or cid).strip()
+                    name_de = de_names.get(cid) or None
+                    explicit_m = _extract_muscle_field(ex_data)
+                    mg = map_muscle_group(name_en, explicit_m)
+                    display_name = name_de or name_en.title()
+                    resolved[cid] = (display_name, mg)
+                    to_store.append((cid, name_de, name_en, mg))
+                except Exception:
+                    continue
+
+            if to_store:
+                with get_conn(db_path) as conn:
+                    conn.executemany(
+                        """
+                        INSERT INTO exercise_catalogue (id, name_de, name_en, muscle_group)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            name_de=COALESCE(excluded.name_de, exercise_catalogue.name_de),
+                            name_en=COALESCE(excluded.name_en, exercise_catalogue.name_en),
+                            muscle_group=excluded.muscle_group
+                        """,
+                        to_store,
+                    )
+    except Exception:
+        pass
+
+    return resolved
+
+
 _DATE_KEYS = (
+    "d",
+    "date",
+    "start",
+    "started",
     "startedAt",
     "startTime",
+    "end",
+    "ended",
+    "endedAt",
     "completedAt",
     "finishedAt",
-    "endedAt",
-    "date",
     "ts",
     "startMs",
     "createdAt",
@@ -241,9 +358,10 @@ def _extract_workouts_list(payload: Any) -> list[dict[str, Any]]:
     return candidates[0][1]
 
 
-def _extract_body_logs(payload: dict[str, Any]) -> list[tuple[str, float, float | None]]:
+def _extract_body_logs(payload: dict[str, Any], unit_lb: bool = False) -> list[tuple[str, float, float | None]]:
     """Extract (date, weight_kg, body_fat_pct) from OpenGym body weight logs."""
     results: list[tuple[str, float, float | None]] = []
+    lb_factor = 0.45359237 if unit_lb else 1.0
     for key in ("bodyWeight", "bodyWeights", "bodyweight", "weightLogs", "weights", "measurements"):
         items = payload.get(key)
         if not isinstance(items, list):
@@ -251,41 +369,88 @@ def _extract_body_logs(payload: dict[str, Any]) -> list[tuple[str, float, float 
         for entry in items:
             if not isinstance(entry, dict):
                 continue
-            weight = _to_float(entry.get("weightKg") or entry.get("weight_kg") or entry.get("weight") or entry.get("kg") or entry.get("value"), 0.0)
+            raw_date = entry.get("d") or entry.get("date") or entry.get("timestamp") or entry.get("createdAt") or entry.get("loggedAt")
+            _, date_str = _parse_iso_dt(raw_date)
+            bf = entry.get("bodyFat") or entry.get("bodyFatPct") or entry.get("fatPct")
+            bf_val = _to_float(bf) if bf is not None else None
+
+            # openGym v2+: multiple weigh-ins per day under entry.ins = [{w, at}]
+            if isinstance(entry.get("ins"), list) and entry["ins"]:
+                weights = [_to_float(x.get("w") or x.get("weight"), 0.0) for x in entry["ins"] if isinstance(x, dict)]
+                weights = [w for w in weights if w > 0]
+                if weights:
+                    avg_w = round((sum(weights) / len(weights)) * lb_factor, 2)
+                    results.append((date_str, avg_w, bf_val))
+                    continue
+
+            weight = _to_float(
+                entry.get("weightKg")
+                or entry.get("weight_kg")
+                or entry.get("weight")
+                or entry.get("kg")
+                or entry.get("w")
+                or entry.get("value"),
+                0.0,
+            )
             if weight <= 0:
                 continue
-            _, date_str = _parse_iso_dt(entry.get("date") or entry.get("timestamp") or entry.get("createdAt") or entry.get("loggedAt"))
-            bf = entry.get("bodyFat") or entry.get("bodyFatPct") or entry.get("fatPct")
-            results.append((date_str, weight, _to_float(bf) if bf is not None else None))
+            results.append((date_str, round(weight * lb_factor, 2), bf_val))
     return results
 
 
-def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tuple[str, float, float | None]]]:
+def _collect_exercise_ids(raw_workouts: list[dict[str, Any]]) -> set[str]:
+    ids: set[str] = set()
+    for w in raw_workouts:
+        exs = w.get("exercises") or w.get("items") or w.get("blocks") or w.get("entries") or w.get("performedExercises") or []
+        if isinstance(exs, list):
+            for ex in exs:
+                if isinstance(ex, dict):
+                    ex_id = str(ex.get("exerciseId") or ex.get("exId") or ex.get("id") or ex.get("slug") or "").strip()
+                    if ex_id and not (ex.get("name") or ex.get("exerciseName") or ex.get("title")):
+                        ids.add(ex_id)
+    return ids
+
+
+def parse_opengym_payload(
+    payload: Any,
+    extra_lookup: dict[str, tuple[str, str | None]] | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[str, float, float | None]]]:
     """Normalize OpenGym state/export payload into workout dicts and body logs."""
     ex_lookup = _build_exercise_lookup(payload) if isinstance(payload, dict) else {}
+    if extra_lookup:
+        for k, v in extra_lookup.items():
+            ex_lookup.setdefault(k, v)
+
+    unit_lb = isinstance(payload, dict) and str(payload.get("unit") or "").lower() == "lb"
+    lb_factor = 0.45359237 if unit_lb else 1.0
+
     raw_workouts = _extract_workouts_list(payload)
-    body_logs = _extract_body_logs(payload) if isinstance(payload, dict) else []
+    body_logs = _extract_body_logs(payload, unit_lb=unit_lb) if isinstance(payload, dict) else []
 
     normalized_workouts: list[dict[str, Any]] = []
     for idx, w in enumerate(raw_workouts):
+        day_raw = w.get("d") or w.get("date")
         started_raw = (
-            w.get("startedAt")
+            w.get("start")
+            or w.get("started")
+            or w.get("startedAt")
             or w.get("startTime")
+            or w.get("startMs")
+            or day_raw
             or w.get("completedAt")
             or w.get("finishedAt")
-            or w.get("date")
             or w.get("ts")
-            or w.get("startMs")
             or w.get("createdAt")
             or w.get("timestamp")
         )
         started_at, date_str = _parse_iso_dt(started_raw)
+        if day_raw and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(day_raw).strip()):
+            date_str = str(day_raw).strip()
 
-        ended_raw = w.get("endedAt") or w.get("endTime") or w.get("finishedAt") or w.get("completedAt")
+        ended_raw = w.get("end") or w.get("ended") or w.get("endedAt") or w.get("endTime") or w.get("finishedAt") or w.get("completedAt")
         duration_min = _to_float(w.get("durationMin") or w.get("durationMinutes"), 0.0)
         if duration_min <= 0 and (w.get("duration") or w.get("durationSec") or w.get("durationMs")):
             raw_dur = _to_float(w.get("duration") or w.get("durationSec") or w.get("durationMs"), 0.0)
-            # OpenGym often stores duration in seconds or ms
             if raw_dur > 10000:
                 duration_min = round(raw_dur / 60000.0, 1)
             elif raw_dur > 300:
@@ -314,6 +479,55 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
         # Extract exercises & sets
         sets_out: list[dict[str, Any]] = []
         raw_exercises = w.get("exercises") or w.get("items") or w.get("blocks") or w.get("entries") or w.get("performedExercises") or []
+
+        def _append_set_item(
+            ex_id_val: str,
+            ex_name_val: str,
+            mg_val: str,
+            s_idx_val: int,
+            s_dict: dict[str, Any],
+            force_warmup: int = 0,
+        ) -> None:
+            if s_dict.get("completed") is False or s_dict.get("done") is False:
+                return
+            reps = _to_float(s_dict.get("reps") or s_dict.get("repCount") or s_dict.get("r") or s_dict.get("count"), 0.0)
+            raw_w = _to_float(
+                s_dict.get("weightKg")
+                or s_dict.get("weight_kg")
+                or s_dict.get("weight")
+                or s_dict.get("kg")
+                or s_dict.get("w")
+                or s_dict.get("load"),
+                0.0,
+            )
+            weight_kg = round(raw_w * lb_factor, 2)
+            rpe = s_dict.get("rpe") or s_dict.get("RPE")
+            rpe_val = _to_float(rpe, 0.0) if rpe is not None else None
+            if rpe_val is None and (s_dict.get("rir") is not None or s_dict.get("RIR") is not None):
+                rir_val = _to_float(s_dict.get("rir") if s_dict.get("rir") is not None else s_dict.get("RIR"), -1.0)
+                if 0 <= rir_val <= 6:
+                    rpe_val = round(max(5.0, min(10.0, 10.0 - rir_val)), 1)
+            if rpe_val is not None and rpe_val <= 0:
+                rpe_val = None
+            set_type = str(s_dict.get("type") or s_dict.get("kind") or "").lower()
+            is_warmup = 1 if (force_warmup or s_dict.get("isWarmup") or s_dict.get("warmup") or s_dict.get("wu") or set_type == "warmup") else 0
+
+            if reps <= 0 and weight_kg <= 0:
+                return
+            sets_out.append(
+                {
+                    "exercise_id": ex_id_val or None,
+                    "exercise_name": ex_name_val,
+                    "muscle_group": mg_val,
+                    "set_index": s_idx_val,
+                    "reps": reps,
+                    "weight_kg": weight_kg,
+                    "rpe": rpe_val,
+                    "is_warmup": is_warmup,
+                    "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, reps),
+                }
+            )
+
         if isinstance(raw_exercises, list):
             for ex in raw_exercises:
                 if not isinstance(ex, dict):
@@ -329,73 +543,23 @@ def parse_opengym_payload(payload: Any) -> tuple[list[dict[str, Any]], list[tupl
                     for s_idx, s in enumerate(raw_sets):
                         if not isinstance(s, dict):
                             continue
-                        # Skip explicitly uncompleted sets if 'completed' flag is present and False
-                        if s.get("completed") is False or s.get("done") is False:
-                            continue
-                        reps = _to_float(s.get("reps") or s.get("repCount") or s.get("r") or s.get("count"), 0.0)
-                        weight_kg = _to_float(
-                            s.get("weightKg")
-                            or s.get("weight_kg")
-                            or s.get("weight")
-                            or s.get("kg")
-                            or s.get("w")
-                            or s.get("load"),
-                            0.0,
-                        )
-                        rpe = s.get("rpe") or s.get("RPE")
-                        rpe_val = _to_float(rpe, 0.0) if rpe is not None else None
-                        if rpe_val is None and (s.get("rir") is not None or s.get("RIR") is not None):
-                            rir_val = _to_float(s.get("rir") if s.get("rir") is not None else s.get("RIR"), -1.0)
-                            if 0 <= rir_val <= 6:
-                                rpe_val = round(max(5.0, min(10.0, 10.0 - rir_val)), 1)
-                        if rpe_val is not None and rpe_val <= 0:
-                            rpe_val = None
-                        set_type = str(s.get("type") or s.get("kind") or "").lower()
-                        is_warmup = 1 if (s.get("isWarmup") or s.get("warmup") or set_type == "warmup") else 0
-
-                        if reps <= 0 and weight_kg <= 0:
-                            continue
-
-                        sets_out.append(
-                            {
-                                "exercise_id": ex_id or None,
-                                "exercise_name": ex_name,
-                                "muscle_group": muscle_group,
-                                "set_index": s_idx,
-                                "reps": reps,
-                                "weight_kg": weight_kg,
-                                "rpe": rpe_val,
-                                "is_warmup": is_warmup,
-                                "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, reps),
-                            }
-                        )
+                        if isinstance(s.get("sides"), dict):
+                            wu_flag = 1 if (s.get("isWarmup") or s.get("warmup") or s.get("wu") or str(s.get("type") or "").lower() == "warmup") else 0
+                            for side_key in ("L", "R"):
+                                side_obj = s["sides"].get(side_key)
+                                if isinstance(side_obj, dict):
+                                    _append_set_item(ex_id, ex_name, muscle_group, s_idx, side_obj, force_warmup=wu_flag)
+                        else:
+                            _append_set_item(ex_id, ex_name, muscle_group, s_idx, s)
 
         # Fallback if workout has flat 'sets' directly
         if not sets_out and isinstance(w.get("sets"), list):
             for s_idx, s in enumerate(w["sets"]):
                 if not isinstance(s, dict):
                     continue
-                if s.get("completed") is False or s.get("done") is False:
-                    continue
                 ex_name = str(s.get("exerciseName") or s.get("exercise") or "Exercise")
-                reps = _to_float(s.get("reps") or s.get("r"), 0.0)
-                weight_kg = _to_float(s.get("weightKg") or s.get("weight") or s.get("kg") or s.get("w"), 0.0)
-                is_warmup = 1 if (s.get("isWarmup") or str(s.get("type") or "").lower() == "warmup") else 0
-                if reps <= 0 and weight_kg <= 0:
-                    continue
-                sets_out.append(
-                    {
-                        "exercise_id": s.get("exerciseId"),
-                        "exercise_name": ex_name,
-                        "muscle_group": map_muscle_group(ex_name, s.get("muscleGroup")),
-                        "set_index": s_idx,
-                        "reps": reps,
-                        "weight_kg": weight_kg,
-                        "rpe": _to_float(s.get("rpe")) if s.get("rpe") is not None else None,
-                        "is_warmup": is_warmup,
-                        "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, reps),
-                    }
-                )
+                mg = map_muscle_group(ex_name, s.get("muscleGroup"))
+                _append_set_item(str(s.get("exerciseId") or ""), ex_name, mg, s_idx, s)
 
         # Skip undated routine templates that have no logged sets
         if started_raw in (None, "") and not sets_out:
@@ -440,9 +604,13 @@ def persist_opengym_data(
     payload: Any,
     source_label: str = "opengym",
     replace_source_workouts: bool = False,
+    fetch_remote_catalogue: bool = True,
 ) -> dict[str, Any]:
     """Parse and upsert OpenGym workouts and body weight logs into SQLite."""
-    workouts, body_logs = parse_opengym_payload(payload)
+    raw_workouts = _extract_workouts_list(payload)
+    ex_ids = _collect_exercise_ids(raw_workouts)
+    extra_lookup = resolve_opengym_catalogue_ids(db_path, ex_ids, fetch_remote=fetch_remote_catalogue)
+    workouts, body_logs = parse_opengym_payload(payload, extra_lookup=extra_lookup)
     now_iso = datetime.now(timezone.utc).isoformat()
 
     with get_conn(db_path) as conn:
