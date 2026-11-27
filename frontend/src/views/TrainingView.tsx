@@ -86,7 +86,25 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
             <MetricInfo metric="strain" />
           </div>
           <div className="text-2xl font-bold text-white mt-1 tabular-nums">{acwr.strain}</div>
-          <div className="text-xs text-slate-400 mt-1">Foster-Index</div>
+          <div
+            className={`text-xs mt-1 ${
+              acwr.strain > 5500
+                ? "text-rose-300"
+                : acwr.strain >= 3500
+                ? "text-amber-300"
+                : acwr.strain >= 1500
+                ? "text-emerald-300"
+                : "text-slate-400"
+            }`}
+          >
+            {acwr.strain > 5500
+              ? "Sehr hoch (>5.500 · Deload prüfen)"
+              : acwr.strain >= 3500
+              ? "Hoch (3.500–5.500 · Erholung beachten)"
+              : acwr.strain >= 1500
+              ? "Optimal (1.500–3.500)"
+              : "Niedrig (<1.500 · Locker)"}
+          </div>
         </div>
       </div>
 
@@ -179,12 +197,12 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
 
       {/* e1RM & Weekly Load Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="glass-card rounded-2xl p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-            <div>
+        <div className="glass-card rounded-2xl p-5 min-w-0 overflow-hidden">
+          <div className="flex flex-col gap-2.5 mb-4 min-w-0">
+            <div className="min-w-0">
               <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                <Award className="w-4 h-4 text-amber-400" />
-                e1RM Progression (Epley)
+                <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>e1RM Progression (Epley)</span>
                 <MetricInfo metric="e1rm" />
               </h3>
               {activeTrend && (
@@ -197,7 +215,7 @@ export const TrainingView: React.FC<Props> = ({ data }) => {
               <select
                 value={activeTrend?.exercise_name || ""}
                 onChange={(e) => setSelectedEx(e.target.value)}
-                className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 outline-none"
+                className="w-full max-w-full min-w-0 truncate rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 outline-none"
               >
                 {e1rm_trends.map((t) => (
                   <option key={t.exercise_name} value={t.exercise_name}>

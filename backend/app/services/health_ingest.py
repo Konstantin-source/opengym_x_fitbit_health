@@ -573,6 +573,41 @@ def parse_google_health_datapoints(
                 day_bucket["weight_kg"] = round(val, 2)
 
 
+def _parse_steps_rollup_buckets(buckets: list[Any]) -> list[dict[str, Any]]:
+    """Normalize Google Health API v4 :dailyRollUp buckets into dataPoints."""
+    normalized_pts: list[dict[str, Any]] = []
+    for b in buckets:
+        if not isinstance(b, dict):
+            continue
+        rng = b.get("range") or {}
+        st_obj = rng.get("start") or {}
+        en_obj = rng.get("end") or {}
+        st_date = (st_obj.get("date") if isinstance(st_obj, dict) else None) or b.get("date")
+        en_date = en_obj.get("date") if isinstance(en_obj, dict) else None
+        st = b.get("startTime") or (st_obj if isinstance(st_obj, str) else None)
+        en = b.get("endTime") or (en_obj if isinstance(en_obj, str) else None)
+        steps_obj = b.get("steps") if isinstance(b.get("steps"), dict) else {}
+        steps_sum = (
+            steps_obj.get("countSum")
+            or steps_obj.get("count")
+            or b.get("countSum")
+            or b.get("count")
+        )
+        if steps_sum is None:
+            continue
+        pt: dict[str, Any] = {"steps": {"count": steps_sum}}
+        if isinstance(st_date, dict):
+            pt["date"] = st_date
+        elif st:
+            pt["interval"] = {"startTime": st, "endTime": en or st}
+        elif en:
+            pt["interval"] = {"endTime": en}
+        elif isinstance(en_date, dict):
+            pt["date"] = en_date
+        normalized_pts.append(pt)
+    return normalized_pts
+
+
 async def _fetch_google_metric(
     client: httpx.AsyncClient,
     headers: dict[str, str],
@@ -596,26 +631,21 @@ async def _fetch_google_metric(
         rollup_url = f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints:dailyRollUp"
         try:
             rr = await client.post(rollup_url, headers=headers, json=roll_up_body)
+            diag["rollup_status"] = rr.status_code
             if rr.status_code == 200:
                 rdata = rr.json()
                 buckets = rdata.get("rollupDataPoints") or rdata.get("dataPoints") or []
-                normalized_pts: list[dict[str, Any]] = []
-                for b in buckets:
-                    if not isinstance(b, dict):
-                        continue
-                    st = b.get("startTime") or (b.get("range") or {}).get("start")
-                    en = b.get("endTime") or (b.get("range") or {}).get("end")
-                    steps_sum = (b.get("steps") or {}).get("countSum") or (b.get("steps") or {}).get("count") or b.get("countSum")
-                    if steps_sum is not None:
-                        normalized_pts.append({"interval": {"endTime": en or st}, "steps": {"count": steps_sum}})
+                normalized_pts = _parse_steps_rollup_buckets(buckets)
                 if normalized_pts:
                     diag["status_code"] = 200
                     diag["endpoint_used"] = "dailyRollUp"
                     diag["items_received"] = len(normalized_pts)
                     diag["sample_keys"] = sorted(normalized_pts[0].keys())
                     return normalized_pts, diag
-        except Exception:
-            pass
+            else:
+                diag["rollup_error"] = rr.text[:220]
+        except Exception as exc:
+            diag["rollup_error"] = str(exc)
 
     urls_to_try = [
         f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints:reconcile",
@@ -725,6 +755,10 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
 
     end_dt = datetime.now(timezone.utc)
     start_dt = end_dt - timedelta(days=days)
+    # Google Health steps dailyRollUp enforces max 90 days per request
+    steps_start_dt = end_dt - timedelta(days=min(days, 85))
+    end_excl = end_dt + timedelta(days=1)
+
     start_iso = start_dt.strftime("%Y-%m-%dT00:00:00Z")
     end_iso = end_dt.strftime("%Y-%m-%dT23:59:59Z")
     start_date_str = start_dt.strftime("%Y-%m-%d")
@@ -735,10 +769,11 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
 
     steps_rollup_body = {
         "range": {
-            "start": {"year": start_dt.year, "month": start_dt.month, "day": start_dt.day},
-            "end": {"year": end_dt.year, "month": end_dt.month, "day": end_dt.day},
+            "start": {"date": {"year": steps_start_dt.year, "month": steps_start_dt.month, "day": steps_start_dt.day}},
+            "end": {"date": {"year": end_excl.year, "month": end_excl.month, "day": end_excl.day}},
         },
         "windowSizeDays": 1,
+        "pageSize": min(90, max(min(days, 85) + 1, 30)),
     }
 
     metric_specs = [

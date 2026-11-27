@@ -52,8 +52,13 @@ const METRIC_DOCS: Record<
     title: "Weekly Strain (Foster-Index)",
     formula: "Akut-Last (7 Tage) × Trainings-Monotonie",
     summary:
-      "Kombiniert Gesamtvolumen mit fehlenden Ruhetagen. Hoher Strain bei gleichzeitig niedrigem Readiness-Score ist ein starkes Deload-Signal.",
-    zones: ["Steigender Strain erfordert mindestens 1–2 echte Erholungstage pro Woche."],
+      "Stammt aus der Sportwissenschaft (Carl Foster) und kombiniert dein Wochenvolumen mit der Abwechslung aus Trainingstagen und Ruhetagen. Bei Krafttraining mit 3–5 Einheiten/Woche und echten Ruhetagen bleibt die Monotonie niedrig (~0,4–1,2) und der Strain gesund:",
+    zones: [
+      "< 1.500: Niedrig / Regeneration oder wenige Einheiten",
+      "1.500 – 3.500: Moderater, optimaler Trainingsbereich",
+      "3.500 – 5.500: Hohe Belastung (Schlaf & HRV besonders beachten)",
+      "> 5.500: Sehr hoch – in Kombination mit niedrigem Readiness Score Deload einplanen",
+    ],
   },
   mev_mrv: {
     title: "Wochenvolumen vs. MEV / MAV / MRV",

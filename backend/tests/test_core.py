@@ -17,7 +17,11 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import get_settings
 from app.database import init_db
 from app.main import app
-from app.services.health_ingest import ingest_health_payload, parse_google_health_datapoints
+from app.services.health_ingest import (
+    _parse_steps_rollup_buckets,
+    ingest_health_payload,
+    parse_google_health_datapoints,
+)
 from app.services.opengym_sync import (
     calculate_epley_1rm,
     map_muscle_group,
@@ -329,3 +333,20 @@ def test_opengym_compact_schema_dates_duration_and_catalogue(isolated_env):
     assert workouts[1]["duration_min"] == 60.0
     assert workouts[1]["total_sets"] == 1  # warmup excluded
     assert body_logs == [("2026-11-24", 81.4, None)]
+
+
+def test_google_health_steps_rollup_buckets():
+    pts = _parse_steps_rollup_buckets(
+        [
+            {
+                "range": {
+                    "start": {"date": {"year": 2026, "month": 10, "day": 15}},
+                    "end": {"date": {"year": 2026, "month": 10, "day": 16}},
+                },
+                "steps": {"countSum": 11420},
+            }
+        ]
+    )
+    daily: dict[str, dict] = {}
+    parse_google_health_datapoints("steps", pts, daily)
+    assert daily["2026-10-15"]["steps"] == 11420

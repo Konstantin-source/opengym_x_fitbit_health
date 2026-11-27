@@ -37,7 +37,7 @@ export const api = {
   getSyncStatus: () => request<any>("/api/sync/status"),
   getDiagnostics: (liveGoogle = true) => request<any>(`/api/sync/diagnostics?live_google=${liveGoogle}`),
   getGoogleAuthUrl: () => request<{ url: string }>("/api/sync/google/auth-url"),
-  syncGoogleHealth: () => request<any>("/api/sync/google/sync", { method: "POST" }),
+  syncGoogleHealth: (days = 60) => request<any>(`/api/sync/google/sync?days=${days}`, { method: "POST" }),
 
   sendVoiceCheckin: (blob: Blob) => {
     const fd = new FormData();

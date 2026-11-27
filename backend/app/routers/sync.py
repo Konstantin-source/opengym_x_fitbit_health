@@ -140,7 +140,7 @@ async def google_oauth_callback(
 
 @router.post("/google/sync")
 async def trigger_google_sync(
-    days: int = Query(default=14, ge=1, le=90),
+    days: int = Query(default=60, ge=1, le=90),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     return await sync_google_health(settings, days=days)
@@ -155,7 +155,7 @@ async def get_sync_diagnostics(
     opengym_info = inspect_opengym_dir(settings.opengym_data_dir)
     google_diag = None
     if live_google:
-        google_diag = await sync_google_health(settings, days=14)
+        google_diag = await sync_google_health(settings, days=60)
     return {
         "opengym": opengym_info,
         "google": google_diag,
