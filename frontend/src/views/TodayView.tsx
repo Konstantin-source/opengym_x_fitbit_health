@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, ArrowRight, Flame, HeartPulse, Mic, Moon, Sparkles, TrendingUp, Zap } from "lucide-react";
+import { Activity, ArrowRight, Flame, HeartPulse, Mic, Moon, ShieldAlert, Sparkles, TrendingUp, Zap } from "lucide-react";
 import { MetricInfo } from "../components/MetricInfo";
 import { ReadinessRing } from "../components/ReadinessRing";
 import type { DashboardOverview, TabKey } from "../types";
@@ -21,7 +21,7 @@ const ACWR_BADGE: Record<string, string> = {
 };
 
 export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onSeedDemo, seeding }) => {
-  const { readiness, sleep_debt, acwr, latest_health, recent_workouts, latest_checkin, muscle_recovery } = data;
+  const { readiness, sleep_debt, illness_warning, acwr, latest_health, recent_workouts, latest_checkin, muscle_recovery } = data;
   const hasAnyData = readiness.score !== null || recent_workouts.length > 0;
   const latestWorkout = recent_workouts[0] || null;
   const readyMuscles = muscle_recovery.filter((m) => m.recovery_pct >= 85).slice(0, 4);
@@ -52,6 +52,45 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
             >
               {seeding ? "Lade Demo-Daten..." : "45-Tage Demo laden"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {illness_warning?.active && (
+        <div
+          className={`glass-card rounded-2xl p-4 border ${
+            illness_warning.level === "alert"
+              ? "border-rose-500/40 bg-rose-500/10"
+              : "border-amber-500/40 bg-amber-500/10"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  illness_warning.level === "alert" ? "text-rose-400" : "text-amber-400"
+                }`}
+              />
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-white">{illness_warning.title}</span>
+                  <MetricInfo metric="illness_warning" />
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">{illness_warning.advice}</p>
+                {illness_warning.signals?.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {illness_warning.signals.map((s) => (
+                      <span
+                        key={s}
+                        className="rounded-lg bg-slate-950/60 border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200"
+                      >
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -99,11 +138,16 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
                 KI-Coach & Voice-Check-in
               </div>
               <h3 className="text-base font-semibold text-white">
-                {latest_checkin ? "Letztes Check-in aktiv" : "Wie fühlst du dich heute?"}
+                {latest_checkin?.is_active_48h
+                  ? "Letztes Check-in aktiv (<48h)"
+                  : "Wie fühlst du dich heute?"}
               </h3>
               <p className="text-xs sm:text-sm text-slate-300 line-clamp-2">
-                {latest_checkin?.daily_recommendation ||
-                  "Sprich kurz ein (z. B. Schlaf, Muskelkater, verfügbare Tage) – der Coach passt Training & Split direkt an."}
+                {latest_checkin?.is_active_48h && latest_checkin.daily_recommendation
+                  ? latest_checkin.daily_recommendation
+                  : latest_checkin
+                  ? "Letztes Check-in ist älter als 48 h (nicht mehr im Score aktiv) – sprich kurz ein für ein Update."
+                  : "Sprich kurz ein (z. B. Schlaf, Muskelkater, verfügbare Tage) – der Coach passt Training & Split direkt an."}
               </p>
             </div>
             <button

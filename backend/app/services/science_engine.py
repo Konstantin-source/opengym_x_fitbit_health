@@ -682,6 +682,123 @@ def compute_sleep_debt(
     }
 
 
+def is_checkin_fresh(
+    checkin: dict[str, Any] | None,
+    max_hours: float = 48.0,
+    now: datetime | None = None,
+) -> bool:
+    """Return True if the check-in was created within the last max_hours (default 48h)."""
+    if not checkin:
+        return False
+    ref_now = now or datetime.now(timezone.utc)
+    raw_ts = checkin.get("created_at") or checkin.get("date")
+    if not raw_ts:
+        return False
+    text = str(raw_ts).strip()
+    try:
+        if len(text) == 10:
+            dt = datetime.fromisoformat(f"{text}T12:00:00+00:00")
+        else:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        age_hours = (ref_now - dt).total_seconds() / 3600.0
+        return age_hours <= max_hours
+    except Exception:
+        return False
+
+
+def compute_illness_warning(health_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Detect multi-signal autonomic anomalies (RHR jump, HRV drop, respiratory rate spike, low SpO2)."""
+    ordered = sorted(health_rows, key=lambda r: r["date"])
+    if len(ordered) < 9:
+        return {
+            "active": False,
+            "level": "no_data",
+            "title": "Frühcheck sammelt Baseline",
+            "advice": "Für die Infekt- & Überlastungs-Früherkennung werden mindestens 9 Tage Vitaldaten benötigt.",
+            "signals": [],
+            "checked_date": ordered[-1]["date"] if ordered else None,
+            "baseline_days": max(0, len(ordered) - 2),
+        }
+
+    baseline_rows = ordered[-30:-2]
+    recent_rows = ordered[-2:]
+
+    rhr_base_vals = [float(r["resting_hr"]) for r in baseline_rows if r.get("resting_hr") is not None]
+    hrv_base_vals = [float(r["hrv_rmssd"]) for r in baseline_rows if r.get("hrv_rmssd") is not None]
+    resp_base_vals = [float(r["respiratory_rate"]) for r in baseline_rows if r.get("respiratory_rate") is not None]
+    spo2_base_vals = [float(r["spo2_pct"]) for r in baseline_rows if r.get("spo2_pct") is not None]
+
+    base_rhr = statistics.fmean(rhr_base_vals) if len(rhr_base_vals) >= 5 else None
+    base_hrv = statistics.fmean(hrv_base_vals) if len(hrv_base_vals) >= 5 else None
+    base_resp = statistics.fmean(resp_base_vals) if len(resp_base_vals) >= 5 else None
+    base_spo2 = statistics.fmean(spo2_base_vals) if len(spo2_base_vals) >= 5 else None
+
+    def _eval_day(row: dict[str, Any]) -> list[str]:
+        sigs: list[str] = []
+        rhr = row.get("resting_hr")
+        if base_rhr is not None and rhr is not None and float(rhr) >= base_rhr + 3.0:
+            sigs.append(f"Ruhepuls +{float(rhr) - base_rhr:.1f} bpm ({float(rhr):.0f} vs. Ø {base_rhr:.0f})")
+
+        hrv = row.get("hrv_rmssd")
+        if base_hrv is not None and hrv is not None and float(hrv) <= base_hrv * 0.85:
+            drop_pct = ((base_hrv - float(hrv)) / max(base_hrv, 1.0)) * 100.0
+            sigs.append(f"HRV −{drop_pct:.0f} % ({float(hrv):.0f} ms vs. Ø {base_hrv:.0f} ms)")
+
+        resp = row.get("respiratory_rate")
+        if base_resp is not None and resp is not None and float(resp) >= base_resp + 1.2:
+            sigs.append(f"Atemfrequenz +{float(resp) - base_resp:.1f}/min ({float(resp):.1f} vs. Ø {base_resp:.1f})")
+
+        spo2 = row.get("spo2_pct")
+        if spo2 is not None and (float(spo2) <= 94.5 or (base_spo2 is not None and float(spo2) <= base_spo2 - 1.5)):
+            sigs.append(f"SpO₂ niedrig ({float(spo2):.1f} %)")
+        return sigs
+
+    prev_sigs = _eval_day(recent_rows[0])
+    latest_row = recent_rows[-1]
+    latest_sigs = _eval_day(latest_row)
+
+    # Strong multi-signal or 2-day sustained anomaly
+    strong_single = False
+    if base_rhr is not None and latest_row.get("resting_hr") is not None:
+        if float(latest_row["resting_hr"]) >= base_rhr + 3.5 and len(prev_sigs) >= 1:
+            strong_single = True
+    if base_hrv is not None and latest_row.get("hrv_rmssd") is not None:
+        if float(latest_row["hrv_rmssd"]) <= base_hrv * 0.82 and len(prev_sigs) >= 1:
+            strong_single = True
+
+    if len(latest_sigs) >= 3 or (len(latest_sigs) >= 2 and len(prev_sigs) >= 2):
+        return {
+            "active": True,
+            "level": "alert",
+            "title": "Deutliche Vitalwert-Abweichung erkannt",
+            "advice": "Mehrere Erholungsmarker schlagen gleichzeitig an – heute besser pausieren, viel trinken/schlafen und auf Infekt-Anzeichen achten (kein medizinischer Test).",
+            "signals": latest_sigs,
+            "checked_date": latest_row["date"],
+            "baseline_days": len(baseline_rows),
+        }
+    if len(latest_sigs) >= 2 or strong_single:
+        return {
+            "active": True,
+            "level": "watch",
+            "title": "Frühwarnsignal: Erhöhte Körperbelastung",
+            "advice": "Deine Vitalwerte weichen spürbar von deiner Baseline ab – Intensität heute drosseln (RPE 6–7) oder einen Ruhetag einlegen.",
+            "signals": latest_sigs,
+            "checked_date": latest_row["date"],
+            "baseline_days": len(baseline_rows),
+        }
+    return {
+        "active": False,
+        "level": "clear",
+        "title": "Vitalwerte unauffällig",
+        "advice": "Ruhepuls, HRV und Atemfrequenz liegen im normalen Bereich deiner 28-Tage-Baseline.",
+        "signals": [],
+        "checked_date": latest_row["date"],
+        "baseline_days": len(baseline_rows),
+    }
+
+
 def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
     """Load DB records and assemble the full scientific dashboard state."""
     with get_conn(db_path) as conn:
@@ -714,17 +831,22 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         ]
 
     latest_checkin = None
+    active_checkin = None
     if checkin_rows:
         c = dict(checkin_rows[0])
         c["sore_muscles"] = json_loads_safe(c.get("sore_muscles_json"), [])
         c["pain_flags"] = json_loads_safe(c.get("pain_flags_json"), [])
         c["tags"] = json_loads_safe(c.get("tags_json"), [])
+        fresh = is_checkin_fresh(c, max_hours=48.0)
+        c["is_active_48h"] = fresh
         latest_checkin = c
+        if fresh:
+            active_checkin = c
 
     sleep_target = float(profile.get("sleep_target_hours") or 7.5)
     readiness = compute_readiness(
         health_rows=health_rows,
-        latest_checkin=latest_checkin,
+        latest_checkin=active_checkin,
         sleep_target_hours=sleep_target,
     )
     sleep_debt = compute_sleep_debt(
@@ -732,12 +854,13 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         workouts=workouts,
         sleep_target_hours=sleep_target,
     )
+    illness_warning = compute_illness_warning(health_rows)
     acwr = compute_acwr_and_monotony(workouts)
     volume_report, recovery_report = compute_muscle_volume_and_recovery(
         workouts=workouts,
         sets_rows=sets_rows,
         readiness_score=readiness.get("score"),
-        sore_muscles=latest_checkin.get("sore_muscles") if latest_checkin else [],
+        sore_muscles=active_checkin.get("sore_muscles") if active_checkin else [],
     )
     e1rm_trends = compute_exercise_e1rm_trends(workouts, sets_rows)
     correlations = compute_personal_correlations(health_rows[-days:], workouts)
@@ -745,6 +868,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
     return {
         "readiness": readiness,
         "sleep_debt": sleep_debt,
+        "illness_warning": illness_warning,
         "acwr": acwr,
         "muscle_volume": volume_report,
         "muscle_recovery": recovery_report,

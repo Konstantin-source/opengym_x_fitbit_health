@@ -119,6 +119,7 @@ export interface CheckinItem {
   summary: string | null;
   daily_recommendation: string | null;
   model_used: string | null;
+  is_active_48h?: boolean;
 }
 
 export interface CoachPlan {
@@ -170,9 +171,20 @@ export interface SleepDebtData {
   series_14d: SleepDebtPoint[];
 }
 
+export interface IllnessWarningData {
+  active: boolean;
+  level: "clear" | "watch" | "alert" | "no_data";
+  title: string;
+  advice: string;
+  signals: string[];
+  checked_date: string | null;
+  baseline_days: number;
+}
+
 export interface DashboardOverview {
   readiness: ReadinessData;
   sleep_debt: SleepDebtData;
+  illness_warning: IllnessWarningData;
   acwr: AcwrData;
   muscle_volume: MuscleVolumeItem[];
   muscle_recovery: MuscleRecoveryItem[];

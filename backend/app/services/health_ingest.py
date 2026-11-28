@@ -448,6 +448,7 @@ def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
         "sleep",
         "dailyRestingHeartRate",
         "dailyHeartRateVariability",
+        "dailyRespiratoryRate",
         "dailyOxygenSaturation",
         "weight",
     ):
@@ -565,6 +566,18 @@ def parse_google_health_datapoints(
                 if val <= 1.0:
                     val *= 100.0
                 day_bucket["spo2_pct"] = round(val, 1)
+
+        elif metric_kind == "daily_resp":
+            resp_obj = dp.get("dailyRespiratoryRate") if isinstance(dp.get("dailyRespiratoryRate"), dict) else dp
+            val = _to_float(
+                resp_obj.get("breathsPerMinute")
+                or resp_obj.get("fullSleepBreathingRate")
+                or resp_obj.get("deepSleepBreathingRate")
+                or resp_obj.get("rate")
+                or resp_obj.get("value")
+            )
+            if val is not None and val > 0:
+                day_bucket["respiratory_rate"] = round(val, 1)
 
         elif metric_kind == "weight":
             w_obj = dp.get("weight") if isinstance(dp.get("weight"), dict) else dp
@@ -809,6 +822,15 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
             "daily-resting-heart-rate",
             [
                 f'daily_resting_heart_rate.date >= "{start_date_str}" AND daily_resting_heart_rate.date <= "{end_date_str}"',
+                f'date >= "{start_date_str}" AND date <= "{end_date_str}"',
+            ],
+            None,
+        ),
+        (
+            "daily_resp",
+            "daily-respiratory-rate",
+            [
+                f'daily_respiratory_rate.date >= "{start_date_str}" AND daily_respiratory_rate.date <= "{end_date_str}"',
                 f'date >= "{start_date_str}" AND date <= "{end_date_str}"',
             ],
             None,

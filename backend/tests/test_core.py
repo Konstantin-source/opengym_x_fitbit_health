@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -28,7 +28,12 @@ from app.services.opengym_sync import (
     parse_opengym_payload,
     sync_from_opengym_dir,
 )
-from app.services.science_engine import build_analytics_snapshot, compute_sleep_debt
+from app.services.science_engine import (
+    build_analytics_snapshot,
+    compute_illness_warning,
+    compute_sleep_debt,
+    is_checkin_fresh,
+)
 
 
 @pytest.fixture()
@@ -372,3 +377,51 @@ def test_sleep_debt_calculation():
     assert len(res["series_14d"]) == 10
     assert res["estimated_personal_need_hours"] is not None
     assert res["zone"] in ("optimal", "moderate", "high")
+
+
+def test_checkin_48h_expiry():
+    now = datetime(2026, 11, 28, 9, 0, tzinfo=timezone.utc)
+    fresh = {"created_at": (now - timedelta(hours=12)).isoformat()}
+    expired = {"created_at": (now - timedelta(hours=49)).isoformat()}
+    assert is_checkin_fresh(fresh, max_hours=48.0, now=now) is True
+    assert is_checkin_fresh(expired, max_hours=48.0, now=now) is False
+    assert is_checkin_fresh(None, max_hours=48.0, now=now) is False
+
+
+def test_illness_early_warning_and_respiratory_rate():
+    # Parse Google Health daily-respiratory-rate
+    daily_resp: dict[str, dict] = {}
+    parse_google_health_datapoints(
+        "daily_resp",
+        [{"dailyRespiratoryRate": {"date": "2026-11-28", "breathsPerMinute": 17.2}}],
+        daily_resp,
+    )
+    assert daily_resp["2026-11-28"]["respiratory_rate"] == 17.2
+
+    base = date(2026, 11, 1)
+    rows = [
+        {
+            "date": (base + timedelta(days=i)).isoformat(),
+            "resting_hr": 55.0,
+            "hrv_rmssd": 60.0,
+            "respiratory_rate": 14.5,
+            "spo2_pct": 97.5,
+        }
+        for i in range(14)
+    ]
+    assert compute_illness_warning(rows)["level"] == "clear"
+
+    # Trigger alert on 3 simultaneous deviations
+    rows_alert = rows + [
+        {
+            "date": (base + timedelta(days=14)).isoformat(),
+            "resting_hr": 61.0,
+            "hrv_rmssd": 45.0,
+            "respiratory_rate": 16.5,
+            "spo2_pct": 97.0,
+        }
+    ]
+    warn = compute_illness_warning(rows_alert)
+    assert warn["active"] is True
+    assert warn["level"] == "alert"
+    assert len(warn["signals"]) == 3

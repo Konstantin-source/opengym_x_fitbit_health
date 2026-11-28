@@ -4,6 +4,7 @@ import { HelpCircle, X } from "lucide-react";
 export type MetricDocKey =
   | "readiness"
   | "sleep_debt"
+  | "illness_warning"
   | "acwr"
   | "monotony"
   | "strain"
@@ -36,6 +37,18 @@ const METRIC_DOCS: Record<
       "0 – 2,0 h: Ausgeglichen (normalen Schlafrhythmus beibehalten)",
       "2,0 – 5,0 h: Leichtes Defizit (+45–60 Min am Wochenende oder 20-Min-Powernap)",
       "> 5,0 h: Hohes Defizit (eher früher ins Bett gehen statt extrem spät aufstehen)",
+    ],
+  },
+  illness_warning: {
+    title: "Infekt- & Überlastungs-Frühcheck",
+    formula: "Vergleich der letzten 1–2 Tage gegen deine persönliche 28-Tage-Baseline",
+    summary:
+      "Studien zeigen, dass 24–48 h vor einem Infekt oder starker Überlastung oft mehrere autonome Marker gleichzeitig ausschlagen (kein medizinischer Test, sondern ein Frühwarnsignal für Erholung):",
+    zones: [
+      "Ruhepuls ≥ +3,0 bpm über deinem 28-Tage-Schnitt",
+      "HRV ≥ −15 % unter deinem 28-Tage-Schnitt",
+      "Atemfrequenz ≥ +1,2 Atemzüge/Min über Schnitt",
+      "SpO₂ ≤ 94,5 % oder ≥ −1,5 % Abfall",
     ],
   },
   acwr: {

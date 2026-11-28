@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, BedDouble, HeartPulse, Lightbulb, Moon } from "lucide-react";
+import { Activity, BedDouble, HeartPulse, Lightbulb, Moon, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -30,6 +30,7 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
   }));
 
   const sleepDebt = data.sleep_debt;
+  const illness = data.illness_warning;
   const debtBadge =
     sleepDebt?.zone === "high"
       ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
@@ -60,6 +61,52 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
           ))}
         </div>
       </div>
+
+      {/* Illness & Stress Early Check */}
+      {illness && (
+        <div
+          className={`glass-card rounded-2xl p-4 border ${
+            illness.level === "alert"
+              ? "border-rose-500/40 bg-rose-500/10"
+              : illness.level === "watch"
+              ? "border-amber-500/40 bg-amber-500/10"
+              : "border-slate-800/80"
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              {illness.active ? (
+                <ShieldAlert
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    illness.level === "alert" ? "text-rose-400" : "text-amber-400"
+                  }`}
+                />
+              ) : (
+                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+              )}
+              <div>
+                <div className="text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5">
+                  <span>{illness.title}</span>
+                  <MetricInfo metric="illness_warning" />
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">{illness.advice}</p>
+              </div>
+            </div>
+            {illness.signals?.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {illness.signals.map((s) => (
+                  <span
+                    key={s}
+                    className="rounded-lg bg-slate-950/70 border border-slate-700/80 px-2 py-0.5 text-[11px] text-slate-200"
+                  >
+                    {s}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Sleep Debt & Weekend Catch-up Advisor */}
       <div className="glass-card rounded-2xl p-5">
