@@ -3,6 +3,7 @@ import { HelpCircle, X } from "lucide-react";
 
 export type MetricDocKey =
   | "readiness"
+  | "sleep_debt"
   | "acwr"
   | "monotony"
   | "strain"
@@ -24,6 +25,17 @@ const METRIC_DOCS: Record<
       "62–79: Gut belastbar (planmäßig mit Progression trainieren)",
       "45–61: Leicht ermüdet (−20 % Volumen oder 1–2 Reps im Tank)",
       "< 45: Regeneration priorisieren (Mobility / Rest Day)",
+    ],
+  },
+  sleep_debt: {
+    title: "14-Tage-Schlafdefizit (EWMA)",
+    formula: "Schuld_neu = Schuld_alt × 0,85 + (Bedarf [+24 Min an harten Trainingstagen] − Schlaf)",
+    summary:
+      "Statt stumpf 30 Tage zu addieren, nutzt PulseGym eine exponentiell gewichtete 14-Tage-Schlafschuld (Halbwertszeit ~4–5 Tage). Anrechenbares Nachholen ist auf max. 1,5 h/Nacht gedeckelt, um ungesunden Social Jetlag zu vermeiden. Zusätzlich schätzt das System deinen echten Bedarf aus deinen Top-HRV-Nächten.",
+    zones: [
+      "0 – 2,0 h: Ausgeglichen (normalen Schlafrhythmus beibehalten)",
+      "2,0 – 5,0 h: Leichtes Defizit (+45–60 Min am Wochenende oder 20-Min-Powernap)",
+      "> 5,0 h: Hohes Defizit (eher früher ins Bett gehen statt extrem spät aufstehen)",
     ],
   },
   acwr: {

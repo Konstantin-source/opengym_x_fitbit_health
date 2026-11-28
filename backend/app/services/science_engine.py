@@ -556,6 +556,132 @@ def compute_personal_correlations(
     return insights
 
 
+def compute_sleep_debt(
+    health_rows: list[dict[str, Any]],
+    workouts: list[dict[str, Any]],
+    sleep_target_hours: float = 7.5,
+) -> dict[str, Any]:
+    """Compute exponentially decayed 14-day sleep debt, training sleep bonus, and personal sleep need from HRV."""
+    sleep_days = [
+        r for r in sorted(health_rows, key=lambda x: x["date"])
+        if r.get("sleep_minutes") is not None and float(r["sleep_minutes"]) > 0
+    ]
+    if not sleep_days:
+        return {
+            "debt_hours": None,
+            "zone": "no_data",
+            "label": "Keine Schlafdaten",
+            "target_hours": sleep_target_hours,
+            "avg_sleep_14d_hours": None,
+            "estimated_personal_need_hours": None,
+            "training_bonus_nights": 0,
+            "weekend_advice": "Sobald Schlafdaten vorliegen, berechnet PulseGym dein 14-Tage-Schlafdefizit.",
+            "hrv_calibration_hint": None,
+            "series_14d": [],
+        }
+
+    # Map workout load by date so intense sessions add +0.4h (+24 min) recovery need
+    load_by_date: dict[str, float] = defaultdict(float)
+    for w in workouts:
+        d_str = str(w.get("date") or "")[:10]
+        if d_str:
+            load_by_date[d_str] += float(w.get("session_load") or 0.0)
+
+    recent_14 = sleep_days[-14:]
+    debt = 0.0
+    training_bonus_nights = 0
+    series_14d: list[dict[str, Any]] = []
+    sleep_hrs_14: list[float] = []
+
+    for row in recent_14:
+        d_str = str(row["date"])[:10]
+        actual_h = float(row["sleep_minutes"]) / 60.0
+        sleep_hrs_14.append(actual_h)
+        bonus_h = 0.4 if load_by_date.get(d_str, 0.0) >= 450.0 else 0.0
+        if bonus_h > 0:
+            training_bonus_nights += 1
+        eff_target = sleep_target_hours + bonus_h
+        delta = eff_target - actual_h
+        # Cap catch-up sleep reduction at 1.5 h/night to discourage >2h social jetlag
+        if delta < -1.5:
+            delta = -1.5
+        debt = _clamp(debt * 0.85 + delta, 0.0, 14.0)
+        series_14d.append(
+            {
+                "date": d_str,
+                "shortDate": d_str[5:],
+                "sleep_hours": round(actual_h, 2),
+                "target_hours": round(eff_target, 2),
+                "debt_hours": round(debt, 2),
+            }
+        )
+
+    debt_rounded = round(debt, 1)
+    avg_14 = round(statistics.fmean(sleep_hrs_14), 2)
+
+    # Data-driven personal sleep need: median sleep on nights with >= median HRV (and <= median RHR)
+    hrv_pairs = [
+        r for r in sleep_days
+        if r.get("hrv_rmssd") is not None and float(r["hrv_rmssd"]) > 0
+    ]
+    estimated_need: float | None = None
+    if len(hrv_pairs) >= 7:
+        med_hrv = statistics.median(float(r["hrv_rmssd"]) for r in hrv_pairs)
+        rhr_vals = [float(r["resting_hr"]) for r in hrv_pairs if r.get("resting_hr") is not None]
+        med_rhr = statistics.median(rhr_vals) if rhr_vals else None
+        good_nights = [
+            float(r["sleep_minutes"]) / 60.0
+            for r in hrv_pairs
+            if float(r["hrv_rmssd"]) >= med_hrv
+            and (med_rhr is None or r.get("resting_hr") is None or float(r["resting_hr"]) <= med_rhr + 1.0)
+        ]
+        if len(good_nights) >= 3:
+            estimated_need = round(_clamp(statistics.median(good_nights), 6.0, 9.5), 1)
+
+    # Calibration hint when user's HRV is thriving despite calculated debt
+    hrv_calibration_hint: str | None = None
+    if debt_rounded >= 2.5 and estimated_need is not None and estimated_need <= sleep_target_hours - 0.3:
+        all_hrvs = [float(r["hrv_rmssd"]) for r in hrv_pairs[-28:]]
+        recent_7_hrvs = [float(r["hrv_rmssd"]) for r in hrv_pairs[-7:]]
+        if all_hrvs and recent_7_hrvs and statistics.fmean(recent_7_hrvs) >= statistics.fmean(all_hrvs):
+            hrv_calibration_hint = (
+                f"Hinweis: Deine HRV ist in den letzten 7 Tagen trotz Defizit stabil/stark – "
+                f"dein echter persönlicher Bedarf liegt laut Tracker-Daten eher bei ca. {estimated_need:.1f} h statt {sleep_target_hours:.1f} h."
+            )
+
+    if debt_rounded < 2.0:
+        zone = "optimal"
+        label = "Ausgeglichen"
+        weekend_advice = "Dein Schlafkonto ist im grünen Bereich – behalte deinen gewohnten Rhythmus am Wochenende bei."
+    elif debt_rounded < 5.0:
+        zone = "moderate"
+        label = "Leichtes Defizit"
+        weekend_advice = (
+            f"Schlafkonto bei -{debt_rounded:.1f} h: Am Wochenende je +45 bis +60 Min länger schlafen "
+            "(max. 1,5 h später aufstehen, um Social Jetlag zu vermeiden)."
+        )
+    else:
+        zone = "high"
+        label = "Hohes Defizit"
+        weekend_advice = (
+            f"Deutliche Schlafschuld (-{debt_rounded:.1f} h): Besser 45–60 Min früher schlafen gehen als extrem spät aufstehen, "
+            "und schwere PR-Versuche bis zur Erholung verschieben."
+        )
+
+    return {
+        "debt_hours": debt_rounded,
+        "zone": zone,
+        "label": label,
+        "target_hours": sleep_target_hours,
+        "avg_sleep_14d_hours": avg_14,
+        "estimated_personal_need_hours": estimated_need,
+        "training_bonus_nights": training_bonus_nights,
+        "weekend_advice": weekend_advice,
+        "hrv_calibration_hint": hrv_calibration_hint,
+        "series_14d": series_14d,
+    }
+
+
 def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
     """Load DB records and assemble the full scientific dashboard state."""
     with get_conn(db_path) as conn:
@@ -595,10 +721,16 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         c["tags"] = json_loads_safe(c.get("tags_json"), [])
         latest_checkin = c
 
+    sleep_target = float(profile.get("sleep_target_hours") or 7.5)
     readiness = compute_readiness(
         health_rows=health_rows,
         latest_checkin=latest_checkin,
-        sleep_target_hours=float(profile.get("sleep_target_hours") or 7.5),
+        sleep_target_hours=sleep_target,
+    )
+    sleep_debt = compute_sleep_debt(
+        health_rows=health_rows,
+        workouts=workouts,
+        sleep_target_hours=sleep_target,
     )
     acwr = compute_acwr_and_monotony(workouts)
     volume_report, recovery_report = compute_muscle_volume_and_recovery(
@@ -612,6 +744,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
 
     return {
         "readiness": readiness,
+        "sleep_debt": sleep_debt,
         "acwr": acwr,
         "muscle_volume": volume_report,
         "muscle_recovery": recovery_report,

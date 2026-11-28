@@ -28,7 +28,7 @@ from app.services.opengym_sync import (
     parse_opengym_payload,
     sync_from_opengym_dir,
 )
-from app.services.science_engine import build_analytics_snapshot
+from app.services.science_engine import build_analytics_snapshot, compute_sleep_debt
 
 
 @pytest.fixture()
@@ -350,3 +350,25 @@ def test_google_health_steps_rollup_buckets():
     daily: dict[str, dict] = {}
     parse_google_health_datapoints("steps", pts, daily)
     assert daily["2026-10-15"]["steps"] == 11420
+
+
+def test_sleep_debt_calculation():
+    base = date(2026, 11, 14)
+    health_rows = []
+    for i in range(10):
+        d = (base + timedelta(days=i)).isoformat()
+        # 8 nights with 6.5h sleep, then 2 nights with 10.5h (catch-up capped at -1.5h/night)
+        hrs = 6.5 if i < 8 else 10.5
+        hrv = 50.0 if i < 8 else 65.0
+        health_rows.append(
+            {"date": d, "sleep_minutes": hrs * 60.0, "hrv_rmssd": hrv, "resting_hr": 58.0 if i < 8 else 53.0}
+        )
+    workouts = [{"date": (base + timedelta(days=2)).isoformat(), "session_load": 520.0}]
+
+    res = compute_sleep_debt(health_rows, workouts, sleep_target_hours=7.5)
+    assert res["debt_hours"] is not None
+    assert res["debt_hours"] > 0.0
+    assert res["training_bonus_nights"] == 1
+    assert len(res["series_14d"]) == 10
+    assert res["estimated_personal_need_hours"] is not None
+    assert res["zone"] in ("optimal", "moderate", "high")

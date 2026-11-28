@@ -129,6 +129,7 @@ async def analyze_checkin_with_coach(
     context_summary = {
         "readiness_score": readiness.get("score"),
         "readiness_zone": readiness.get("zone"),
+        "sleep_debt": snapshot.get("sleep_debt"),
         "acwr": acwr.get("acwr"),
         "acwr_zone": acwr.get("zone"),
         "latest_sleep_min": latest_health.get("sleep_minutes"),
@@ -262,6 +263,7 @@ async def generate_weekly_plan(
             "days_available": days_available,
             "user_focus": focus,
             "readiness": snapshot.get("readiness"),
+            "sleep_debt": snapshot.get("sleep_debt"),
             "acwr": snapshot.get("acwr"),
             "muscle_volume_7d": snapshot.get("muscle_volume"),
             "muscle_recovery": snapshot.get("muscle_recovery"),

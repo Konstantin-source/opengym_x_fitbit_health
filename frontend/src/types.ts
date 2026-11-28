@@ -149,8 +149,30 @@ export interface SyncLogItem {
   synced_at: string;
 }
 
+export interface SleepDebtPoint {
+  date: string;
+  shortDate: string;
+  sleep_hours: number;
+  target_hours: number;
+  debt_hours: number;
+}
+
+export interface SleepDebtData {
+  debt_hours: number | null;
+  zone: "optimal" | "moderate" | "high" | "no_data";
+  label: string;
+  target_hours: number;
+  avg_sleep_14d_hours: number | null;
+  estimated_personal_need_hours: number | null;
+  training_bonus_nights: number;
+  weekend_advice: string;
+  hrv_calibration_hint: string | null;
+  series_14d: SleepDebtPoint[];
+}
+
 export interface DashboardOverview {
   readiness: ReadinessData;
+  sleep_debt: SleepDebtData;
   acwr: AcwrData;
   muscle_volume: MuscleVolumeItem[];
   muscle_recovery: MuscleRecoveryItem[];

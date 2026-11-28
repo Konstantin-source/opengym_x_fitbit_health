@@ -21,12 +21,18 @@ const ACWR_BADGE: Record<string, string> = {
 };
 
 export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onSeedDemo, seeding }) => {
-  const { readiness, acwr, latest_health, recent_workouts, latest_checkin, muscle_recovery } = data;
+  const { readiness, sleep_debt, acwr, latest_health, recent_workouts, latest_checkin, muscle_recovery } = data;
   const hasAnyData = readiness.score !== null || recent_workouts.length > 0;
   const latestWorkout = recent_workouts[0] || null;
   const readyMuscles = muscle_recovery.filter((m) => m.recovery_pct >= 85).slice(0, 4);
 
   const sleepHours = latest_health?.sleep_minutes ? (latest_health.sleep_minutes / 60).toFixed(1) : "—";
+  const debtColor =
+    sleep_debt?.zone === "high"
+      ? "text-rose-300"
+      : sleep_debt?.zone === "moderate"
+      ? "text-amber-300"
+      : "text-emerald-300";
 
   return (
     <div className="space-y-4">
@@ -126,12 +132,22 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
 
             <div className="glass-card rounded-2xl p-3.5">
               <div className="flex items-center justify-between text-slate-400 text-xs">
-                <span>Schlaf</span>
+                <span className="inline-flex items-center gap-1">
+                  Schlaf <MetricInfo metric="sleep_debt" />
+                </span>
                 <Moon className="w-3.5 h-3.5 text-indigo-400" />
               </div>
               <div className="text-2xl font-bold text-white mt-1 tabular-nums">{sleepHours} h</div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                {latest_health?.sleep_deep_min ? `Tief: ${Math.round(latest_health.sleep_deep_min)}m` : "Fitbit / HC"}
+              <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5">
+                {sleep_debt?.debt_hours !== null && sleep_debt?.debt_hours !== undefined ? (
+                  <span className={debtColor}>
+                    {sleep_debt.debt_hours < 0.2 ? "Konto: 0 h" : `Defizit: −${sleep_debt.debt_hours.toFixed(1)} h`}
+                  </span>
+                ) : latest_health?.sleep_deep_min ? (
+                  <span>Tief: {Math.round(latest_health.sleep_deep_min)}m</span>
+                ) : (
+                  <span>Fitbit / HC</span>
+                )}
               </div>
             </div>
 

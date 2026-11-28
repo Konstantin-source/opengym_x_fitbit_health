@@ -1,6 +1,8 @@
 import React from "react";
-import { Activity, HeartPulse, Lightbulb, Moon } from "lucide-react";
+import { Activity, BedDouble, HeartPulse, Lightbulb, Moon } from "lucide-react";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -11,6 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { MetricInfo } from "../components/MetricInfo";
 import type { DashboardOverview } from "../types";
 
 interface Props {
@@ -25,6 +28,16 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
     shortDate: d.date.slice(5),
     sleep_hours: d.sleep_minutes ? Number((d.sleep_minutes / 60).toFixed(2)) : null,
   }));
+
+  const sleepDebt = data.sleep_debt;
+  const debtBadge =
+    sleepDebt?.zone === "high"
+      ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+      : sleepDebt?.zone === "moderate"
+      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+      : sleepDebt?.zone === "optimal"
+      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      : "bg-slate-700/40 text-slate-300 border-slate-600/40";
 
   return (
     <div className="space-y-4">
@@ -45,6 +58,84 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
               {d}T
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Sleep Debt & Weekend Catch-up Advisor */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          <div className="lg:col-span-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                <BedDouble className="w-4 h-4 text-indigo-400" />
+                14-Tage-Schlafdefizit
+                <MetricInfo metric="sleep_debt" />
+              </h3>
+              <span className={`text-xs px-2.5 py-0.5 rounded-full border font-medium ${debtBadge}`}>
+                {sleepDebt?.label || "—"}
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-3">
+              <span className="text-3xl font-bold text-white tabular-nums">
+                {sleepDebt?.debt_hours !== null && sleepDebt?.debt_hours !== undefined
+                  ? sleepDebt.debt_hours < 0.2
+                    ? "0,0 h"
+                    : `−${sleepDebt.debt_hours.toFixed(1)} h`
+                  : "—"}
+              </span>
+              <span className="text-xs text-slate-400">
+                Ø 14T: {sleepDebt?.avg_sleep_14d_hours ? `${sleepDebt.avg_sleep_14d_hours.toFixed(1)} h` : "—"} · Ziel:{" "}
+                {sleepDebt?.target_hours?.toFixed(1)} h
+                {sleepDebt?.estimated_personal_need_hours
+                  ? ` · HRV-Bedarf ≈ ${sleepDebt.estimated_personal_need_hours.toFixed(1)} h`
+                  : ""}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 px-3.5 py-2.5 text-xs text-slate-200 leading-relaxed">
+              {sleepDebt?.weekend_advice}
+              {sleepDebt?.training_bonus_nights > 0 && (
+                <div className="text-[11px] text-cyan-300 mt-1">
+                  Inkl. +{sleepDebt.training_bonus_nights}× (+24 Min) Regenerations-Schlafbedarf nach harten OpenGym-Einheiten.
+                </div>
+              )}
+              {sleepDebt?.hrv_calibration_hint && (
+                <div className="text-[11px] text-emerald-300 mt-1">{sleepDebt.hrv_calibration_hint}</div>
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 h-40 w-full">
+            {sleepDebt?.series_14d?.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={sleepDebt.series_14d}>
+                  <defs>
+                    <linearGradient id="debtGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#818cf8" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#818cf8" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                  <XAxis dataKey="shortDate" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} unit="h" />
+                  <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: 12, fontSize: 12 }} />
+                  <Area
+                    type="monotone"
+                    dataKey="debt_hours"
+                    name="Schlafdefizit (h)"
+                    stroke="#818cf8"
+                    strokeWidth={2.2}
+                    fill="url(#debtGrad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="h-full flex items-center justify-center text-xs text-slate-500">
+                Keine 14-Tage-Schlafdaten vorhanden.
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
