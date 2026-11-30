@@ -1,5 +1,6 @@
 import React from "react";
 import { Activity, ArrowRight, Flame, HeartPulse, Mic, Moon, ShieldAlert, Sparkles, TrendingUp, Zap } from "lucide-react";
+import { DailyHistoryCard } from "../components/DailyHistoryCard";
 import { MetricInfo } from "../components/MetricInfo";
 import { ReadinessRing } from "../components/ReadinessRing";
 import type { DashboardOverview, TabKey } from "../types";
@@ -283,6 +284,12 @@ export const TodayView: React.FC<Props> = ({ data, onNavigate, onQuickVoice, onS
           </div>
         </div>
       </div>
+
+      {hasAnyData && (
+        <DailyHistoryCard
+          refreshKey={`${latest_health?.date ?? ""}|${latest_checkin?.id ?? ""}|${recent_workouts[0]?.id ?? ""}`}
+        />
+      )}
     </div>
   );
 };

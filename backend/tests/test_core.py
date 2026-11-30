@@ -17,6 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import get_settings
 from app.database import init_db
 from app.main import app
+from app.services.demo_seed import seed_demo_data
 from app.services.health_ingest import (
     _parse_steps_rollup_buckets,
     ingest_health_payload,
@@ -30,6 +31,7 @@ from app.services.opengym_sync import (
 )
 from app.services.science_engine import (
     build_analytics_snapshot,
+    build_daily_history,
     compute_illness_warning,
     compute_sleep_debt,
     is_checkin_fresh,
@@ -425,3 +427,29 @@ def test_illness_early_warning_and_respiratory_rate():
     assert warn["active"] is True
     assert warn["level"] == "alert"
     assert len(warn["signals"]) == 3
+
+
+def test_daily_history_and_events(isolated_env):
+    db_file, _ = isolated_env
+    seed_demo_data(str(db_file), days=45)
+
+    res = build_daily_history(str(db_file), days=30)
+    days_list = res["days"]
+    assert len(days_list) == 30
+    assert [d["date"] for d in days_list] == sorted(d["date"] for d in days_list)
+    assert days_list[0]["delta"] is None
+    for d in days_list:
+        for key in ("readiness", "delta", "drivers", "acwr", "sleep_debt_hours"):
+            assert key in d
+    assert any(d["workout"] is not None for d in days_list)
+    assert res["summary"]["trend_label"] in ("steigend", "fallend", "stabil")
+    assert isinstance(res["events"], list)
+    for ev in res["events"]:
+        assert ev["type"] in ("readiness", "sleep_debt", "acwr")
+        assert ev["direction"] in ("up", "down", "neutral")
+
+    with TestClient(app) as client:
+        resp = client.get("/api/dashboard/history?days=14")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["days"]) == 14

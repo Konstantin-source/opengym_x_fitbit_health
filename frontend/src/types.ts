@@ -205,3 +205,50 @@ export interface DashboardOverview {
     google_needs_reauth: boolean;
   };
 }
+
+export interface DailyHistoryDay {
+  date: string;
+  short_date: string;
+  weekday: string;
+  readiness: number | null;
+  zone: ReadinessData["zone"];
+  label: string;
+  factors: Record<string, ReadinessFactor>;
+  hrv: number | null;
+  rhr: number | null;
+  sleep_hours: number | null;
+  steps: number | null;
+  sleep_debt_hours: number | null;
+  sleep_debt_zone: SleepDebtData["zone"];
+  acwr: number;
+  acwr_zone: AcwrData["zone"];
+  workout: { title: string; load: number; sets: number } | null;
+  checkin_active: boolean;
+  delta: number | null;
+  drivers: string[];
+}
+
+export interface HistoryEvent {
+  type: "readiness" | "sleep_debt" | "acwr";
+  date: string;
+  short_date: string;
+  weekday: string;
+  title: string;
+  detail: string;
+  direction: "up" | "down" | "neutral";
+}
+
+export interface DailyHistorySummary {
+  avg_7d: number | null;
+  avg_prev_7d: number | null;
+  trend_delta: number | null;
+  trend_label: "steigend" | "fallend" | "stabil";
+  best_day: { date: string; short_date: string; weekday: string; readiness: number } | null;
+  worst_day: { date: string; short_date: string; weekday: string; readiness: number } | null;
+}
+
+export interface DailyHistoryResponse {
+  days: DailyHistoryDay[];
+  events: HistoryEvent[];
+  summary: DailyHistorySummary | null;
+}

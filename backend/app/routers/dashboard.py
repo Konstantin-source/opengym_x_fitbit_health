@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from app.database import get_conn, json_loads_safe
 from app.services.demo_seed import clear_all_data, seed_demo_data
-from app.services.science_engine import build_analytics_snapshot
+from app.services.science_engine import build_analytics_snapshot, build_daily_history
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -71,6 +71,15 @@ def get_overview(
             "google_needs_reauth": bool(oauth_row["needs_reauth"]) if oauth_row else False,
         },
     }
+
+
+@router.get("/dashboard/history")
+def get_daily_history(
+    days: int = Query(default=30, ge=7, le=90),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Return reconstructed daily score history, drivers, and notable change events."""
+    return build_daily_history(settings.db_path, days=days)
 
 
 @router.get("/workouts/{workout_id}")

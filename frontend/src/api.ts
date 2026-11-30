@@ -1,4 +1,10 @@
-import type { CheckinItem, CoachPlan, DashboardOverview, UserProfile } from "./types";
+import type {
+  CheckinItem,
+  CoachPlan,
+  DailyHistoryResponse,
+  DashboardOverview,
+  UserProfile,
+} from "./types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -17,6 +23,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getOverview: (days = 60) => request<DashboardOverview>(`/api/dashboard/overview?days=${days}`),
+  getDailyHistory: (days = 30) => request<DailyHistoryResponse>(`/api/dashboard/history?days=${days}`),
 
   getWorkoutDetail: (id: string) => request<{ workout: any; sets: any[] }>(`/api/workouts/${encodeURIComponent(id)}`),
 

@@ -880,3 +880,311 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         "latest_checkin": latest_checkin,
         "profile": profile,
     }
+
+
+_WEEKDAYS_DE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+_FACTOR_WEIGHTS = {"hrv": 0.35, "rhr": 0.25, "sleep": 0.25, "subjective": 0.15}
+_SLEEP_DEBT_LABELS = {
+    "optimal": "Ausgeglichen",
+    "moderate": "Leichtes Defizit",
+    "high": "Hohes Defizit",
+}
+_ACWR_ZONE_LABELS = {
+    "undertraining": "Unterbelastung",
+    "sweet_spot": "Sweet Spot",
+    "caution": "Erhöhte Last",
+    "danger": "Überlastungsrisiko",
+}
+_SLEEP_DEBT_RANK = {"optimal": 0, "moderate": 1, "high": 2}
+
+
+def _fmt_de(val: float, decimals: int = 1) -> str:
+    return f"{val:.{decimals}f}".replace(".", ",")
+
+
+def _compute_day_drivers(
+    prev: dict[str, Any],
+    cur: dict[str, Any],
+    workout_load_by_date: dict[str, float],
+) -> list[str]:
+    """Explain the main reasons why readiness shifted between two consecutive history entries."""
+    if prev.get("readiness") is None or cur.get("readiness") is None:
+        return []
+
+    prev_factors = prev.get("factors") or {}
+    cur_factors = cur.get("factors") or {}
+    impacts: list[tuple[float, str]] = []
+
+    for key, weight in _FACTOR_WEIGHTS.items():
+        pf = prev_factors.get(key)
+        cf = cur_factors.get(key)
+        if pf and cf and pf.get("value") is not None and cf.get("value") is not None:
+            impact = (float(cf.get("score") or 0) - float(pf.get("score") or 0)) * weight
+            pv = float(pf["value"])
+            cv = float(cf["value"])
+            if key == "hrv":
+                txt = f"HRV {round(pv):.0f} → {round(cv):.0f} ms"
+            elif key == "rhr":
+                txt = f"Ruhepuls {round(pv):.0f} → {round(cv):.0f} bpm"
+            elif key == "sleep":
+                txt = f"Schlaf {_fmt_de(pv, 1)} → {_fmt_de(cv, 1)} h"
+            else:
+                txt = f"Check-in {round(pv):.0f} → {round(cv):.0f} pts"
+            impacts.append((impact, txt))
+        elif key == "subjective":
+            if cf and not pf:
+                val = round(float(cf.get("value") or cf.get("score") or 0))
+                impacts.append((5.0, f"Check-in neu ({val} pts)"))
+            elif pf and not cf:
+                impacts.append((-5.0, "Check-in abgelaufen (>48 h)"))
+
+    impacts.sort(key=lambda item: abs(item[0]), reverse=True)
+    drivers = [txt for imp, txt in impacts if abs(imp) >= 1.0][:2]
+
+    try:
+        prev_cal_day = (date.fromisoformat(cur["date"]) - timedelta(days=1)).isoformat()
+    except ValueError:
+        prev_cal_day = ""
+    prev_load = workout_load_by_date.get(prev_cal_day, 0.0)
+    if prev_load >= 450.0:
+        drivers.append(f"nach hartem Training gestern (Load {round(prev_load)})")
+
+    return drivers
+
+
+def _collect_history_events(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scan consecutive day entries for notable Readiness, Sleep-Debt, and ACWR shifts."""
+    events: list[dict[str, Any]] = []
+    for idx in range(1, len(entries)):
+        prev = entries[idx - 1]
+        cur = entries[idx]
+
+        # 1. Readiness jump or zone change
+        if prev.get("readiness") is not None and cur.get("readiness") is not None:
+            delta = cur["readiness"] - prev["readiness"]
+            zone_changed = (
+                prev.get("zone") not in (None, "no_data")
+                and cur.get("zone") not in (None, "no_data")
+                and prev.get("zone") != cur.get("zone")
+            )
+            if abs(delta) >= 7 or zone_changed:
+                sign = f"+{delta}" if delta > 0 else (f"−{abs(delta)}" if delta < 0 else "±0")
+                title = f"Readiness {sign} ({prev['readiness']} → {cur['readiness']})"
+                if zone_changed:
+                    title += f" · {prev['label']} → {cur['label']}"
+                detail = ", ".join(cur.get("drivers") or []) or "Mehrere kleine Veränderungen"
+                events.append(
+                    {
+                        "type": "readiness",
+                        "date": cur["date"],
+                        "short_date": cur["short_date"],
+                        "weekday": cur["weekday"],
+                        "title": title,
+                        "detail": detail,
+                        "direction": "up" if delta >= 0 else "down",
+                    }
+                )
+
+        # 2. Sleep debt zone transition
+        pz = prev.get("sleep_debt_zone")
+        cz = cur.get("sleep_debt_zone")
+        if pz in _SLEEP_DEBT_LABELS and cz in _SLEEP_DEBT_LABELS and pz != cz:
+            debt_val = cur.get("sleep_debt_hours")
+            debt_str = "0,0 h" if not debt_val or debt_val < 0.1 else f"−{_fmt_de(debt_val, 1)} h"
+            direction = "up" if _SLEEP_DEBT_RANK[cz] < _SLEEP_DEBT_RANK[pz] else "down"
+            events.append(
+                {
+                    "type": "sleep_debt",
+                    "date": cur["date"],
+                    "short_date": cur["short_date"],
+                    "weekday": cur["weekday"],
+                    "title": f"Schlafdefizit: {_SLEEP_DEBT_LABELS[pz]} → {_SLEEP_DEBT_LABELS[cz]}",
+                    "detail": f"Konto jetzt {debt_str}",
+                    "direction": direction,
+                }
+            )
+
+        # 3. ACWR zone transition
+        apz = prev.get("acwr_zone")
+        acz = cur.get("acwr_zone")
+        if apz in _ACWR_ZONE_LABELS and acz in _ACWR_ZONE_LABELS and apz != acz:
+            acwr_val = cur.get("acwr") or 0.0
+            if acz == "sweet_spot":
+                direction = "up"
+            elif acz in ("caution", "danger"):
+                direction = "down"
+            else:
+                direction = "neutral"
+            events.append(
+                {
+                    "type": "acwr",
+                    "date": cur["date"],
+                    "short_date": cur["short_date"],
+                    "weekday": cur["weekday"],
+                    "title": f"ACWR: {_ACWR_ZONE_LABELS[apz]} → {_ACWR_ZONE_LABELS[acz]}",
+                    "detail": f"ACWR jetzt {_fmt_de(acwr_val, 2)}",
+                    "direction": direction,
+                }
+            )
+
+    events.reverse()
+    return events[:10]
+
+
+def build_daily_history(db_path: str, days: int = 30) -> dict[str, Any]:
+    """Reconstruct daily Readiness, Sleep Debt, ACWR, and change events over the last N health days."""
+    with get_conn(db_path) as conn:
+        profile_row = conn.execute("SELECT sleep_target_hours FROM user_profile WHERE id = 1").fetchone()
+        sleep_target = float(profile_row["sleep_target_hours"]) if profile_row and profile_row["sleep_target_hours"] else 7.5
+
+        workouts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, date, title, total_sets, session_load FROM workouts ORDER BY date ASC, started_at ASC"
+            ).fetchall()
+        ]
+        health_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM health_daily ORDER BY date ASC"
+            ).fetchall()
+        ]
+        checkin_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM voice_checkins ORDER BY created_at ASC"
+            ).fetchall()
+        ]
+
+    if not health_rows:
+        return {"days": [], "events": [], "summary": None}
+
+    parsed_checkins: list[tuple[datetime, dict[str, Any]]] = []
+    for row in checkin_rows:
+        c = dict(row)
+        c["sore_muscles"] = json_loads_safe(c.get("sore_muscles_json"), [])
+        c["pain_flags"] = json_loads_safe(c.get("pain_flags_json"), [])
+        c["tags"] = json_loads_safe(c.get("tags_json"), [])
+        raw_ts = c.get("created_at") or c.get("date")
+        try:
+            ts_str = str(raw_ts).strip()
+            dt = datetime.fromisoformat(f"{ts_str}T12:00:00+00:00") if len(ts_str) == 10 else datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            parsed_checkins.append((dt, c))
+        except Exception:
+            continue
+
+    workouts_by_date: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    workout_load_by_date: dict[str, float] = defaultdict(float)
+    for w in workouts:
+        d_str = str(w.get("date") or "")[:10]
+        if d_str:
+            workouts_by_date[d_str].append(w)
+            workout_load_by_date[d_str] += float(w.get("session_load") or 0.0)
+
+    target_rows = health_rows[-days:]
+    start_idx = len(health_rows) - len(target_rows)
+    entries: list[dict[str, Any]] = []
+
+    for offset, row in enumerate(target_rows):
+        d_str = str(row["date"])[:10]
+        try:
+            d_obj = date.fromisoformat(d_str)
+        except ValueError:
+            continue
+
+        rows_upto = health_rows[: start_idx + offset + 1]
+        end_of_day = datetime.fromisoformat(f"{d_str}T23:59:59+00:00")
+
+        active_checkin = None
+        for c_dt, c_obj in reversed(parsed_checkins):
+            if c_dt <= end_of_day:
+                if is_checkin_fresh(c_obj, max_hours=48.0, now=end_of_day):
+                    active_checkin = c_obj
+                break
+
+        rd = compute_readiness(rows_upto, active_checkin, sleep_target)
+        acwr = compute_acwr_and_monotony(workouts, ref_date=d_obj)
+        sd = compute_sleep_debt(rows_upto, workouts, sleep_target)
+
+        day_ws = workouts_by_date.get(d_str, [])
+        if day_ws:
+            first_title = str(day_ws[0].get("title") or "Workout")
+            if len(day_ws) > 1:
+                first_title += f" +{len(day_ws) - 1}"
+            workout_summary = {
+                "title": first_title,
+                "load": round(sum(float(x.get("session_load") or 0.0) for x in day_ws)),
+                "sets": int(sum(int(x.get("total_sets") or 0) for x in day_ws)),
+            }
+        else:
+            workout_summary = None
+
+        sleep_min = row.get("sleep_minutes")
+        sleep_h = round(float(sleep_min) / 60.0, 2) if sleep_min is not None else None
+
+        entry: dict[str, Any] = {
+            "date": d_str,
+            "short_date": d_obj.strftime("%d.%m."),
+            "weekday": _WEEKDAYS_DE[d_obj.weekday()],
+            "readiness": rd.get("score"),
+            "zone": rd.get("zone"),
+            "label": rd.get("label"),
+            "factors": rd.get("factors") or {},
+            "hrv": row.get("hrv_rmssd"),
+            "rhr": row.get("resting_hr"),
+            "sleep_hours": sleep_h,
+            "steps": row.get("steps"),
+            "sleep_debt_hours": sd.get("debt_hours"),
+            "sleep_debt_zone": sd.get("zone"),
+            "acwr": acwr.get("acwr"),
+            "acwr_zone": acwr.get("zone"),
+            "workout": workout_summary,
+            "checkin_active": bool(active_checkin),
+            "delta": None,
+            "drivers": [],
+        }
+
+        if entries:
+            prev = entries[-1]
+            if prev.get("readiness") is not None and entry.get("readiness") is not None:
+                entry["delta"] = entry["readiness"] - prev["readiness"]
+                entry["drivers"] = _compute_day_drivers(prev, entry, workout_load_by_date)
+
+        entries.append(entry)
+
+    events = _collect_history_events(entries)
+
+    # Summary over last 7 vs previous 7 entries + best/worst over full range
+    last_7_scores = [e["readiness"] for e in entries[-7:] if e.get("readiness") is not None]
+    prev_7_scores = [e["readiness"] for e in entries[-14:-7] if e.get("readiness") is not None]
+    avg_7d = round(statistics.fmean(last_7_scores)) if last_7_scores else None
+    avg_prev_7d = round(statistics.fmean(prev_7_scores)) if prev_7_scores else None
+    trend_delta = (avg_7d - avg_prev_7d) if (avg_7d is not None and avg_prev_7d is not None) else None
+    if trend_delta is not None and trend_delta >= 3:
+        trend_label = "steigend"
+    elif trend_delta is not None and trend_delta <= -3:
+        trend_label = "fallend"
+    else:
+        trend_label = "stabil"
+
+    scored_entries = [e for e in entries if e.get("readiness") is not None]
+    best_day = None
+    worst_day = None
+    if scored_entries:
+        b = max(scored_entries, key=lambda e: (e["readiness"], e["date"]))
+        w = min(scored_entries, key=lambda e: (e["readiness"], e["date"]))
+        best_day = {"date": b["date"], "short_date": b["short_date"], "weekday": b["weekday"], "readiness": b["readiness"]}
+        worst_day = {"date": w["date"], "short_date": w["short_date"], "weekday": w["weekday"], "readiness": w["readiness"]}
+
+    summary = {
+        "avg_7d": avg_7d,
+        "avg_prev_7d": avg_prev_7d,
+        "trend_delta": trend_delta,
+        "trend_label": trend_label,
+        "best_day": best_day,
+        "worst_day": worst_day,
+    }
+
+    return {"days": entries, "events": events, "summary": summary}
