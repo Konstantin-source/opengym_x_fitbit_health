@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS health_daily (
     spo2_pct REAL,
     respiratory_rate REAL,
     weight_kg REAL,
+    body_fat_pct REAL,
     raw_json TEXT,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -160,6 +161,9 @@ def init_db(db_path: str) -> None:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(SCHEMA_SQL)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(health_daily)").fetchall()}
+        if "body_fat_pct" not in cols:
+            conn.execute("ALTER TABLE health_daily ADD COLUMN body_fat_pct REAL")
         conn.execute(
             """
             INSERT OR IGNORE INTO user_profile (id, goal, experience_level, preferred_days_per_week, session_duration_min, injuries_notes, sleep_target_hours)

@@ -836,6 +836,30 @@ def compute_illness_warning(health_rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def _load_enriched_health_rows(conn: Any) -> list[dict[str, Any]]:
+    """Load health_daily rows and backfill missing weight/body_fat from body_metrics."""
+    health_rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM health_daily ORDER BY date ASC"
+        ).fetchall()
+    ]
+    body_by_date = {
+        r["date"]: dict(r)
+        for r in conn.execute(
+            "SELECT date, weight_kg, body_fat_pct FROM body_metrics ORDER BY date ASC"
+        ).fetchall()
+    }
+    for h_row in health_rows:
+        bm = body_by_date.get(h_row["date"])
+        if bm:
+            if h_row.get("weight_kg") is None and bm.get("weight_kg") is not None:
+                h_row["weight_kg"] = bm["weight_kg"]
+            if h_row.get("body_fat_pct") is None and bm.get("body_fat_pct") is not None:
+                h_row["body_fat_pct"] = bm["body_fat_pct"]
+    return health_rows
+
+
 def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
     """Load DB records and assemble the full scientific dashboard state."""
     with get_conn(db_path) as conn:
@@ -854,12 +878,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
                 "SELECT workout_id, exercise_id, exercise_name, muscle_group, set_index, reps, weight_kg, rpe, is_warmup, estimated_1rm FROM workout_sets"
             ).fetchall()
         ]
-        health_rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM health_daily ORDER BY date ASC"
-            ).fetchall()
-        ]
+        health_rows = _load_enriched_health_rows(conn)
         checkin_rows = [
             dict(r)
             for r in conn.execute(
@@ -1080,12 +1099,7 @@ def build_daily_history(db_path: str, days: int = 30) -> dict[str, Any]:
                 "SELECT id, date, title, total_sets, session_load FROM workouts ORDER BY date ASC, started_at ASC"
             ).fetchall()
         ]
-        health_rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM health_daily ORDER BY date ASC"
-            ).fetchall()
-        ]
+        health_rows = _load_enriched_health_rows(conn)
         checkin_rows = [
             dict(r)
             for r in conn.execute(

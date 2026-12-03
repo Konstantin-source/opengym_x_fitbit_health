@@ -1,5 +1,5 @@
 import React from "react";
-import { Activity, BedDouble, HeartPulse, Lightbulb, Moon, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Activity, BedDouble, HeartPulse, Lightbulb, Moon, Scale, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -28,6 +28,21 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
     shortDate: d.date.slice(5),
     sleep_hours: d.sleep_minutes ? Number((d.sleep_minutes / 60).toFixed(2)) : null,
   }));
+
+  const bodyPoints = series.filter(
+    (d) => d.weight_kg !== null || (d.body_fat_pct !== null && d.body_fat_pct !== undefined)
+  );
+  const weightPoints = bodyPoints.filter((d): d is typeof d & { weight_kg: number } => d.weight_kg !== null);
+  const bodyFatPoints = bodyPoints.filter(
+    (d): d is typeof d & { body_fat_pct: number } => d.body_fat_pct !== null && d.body_fat_pct !== undefined
+  );
+  const latestWeight = weightPoints.length ? weightPoints[weightPoints.length - 1].weight_kg : null;
+  const weightDelta =
+    weightPoints.length >= 2
+      ? Number((weightPoints[weightPoints.length - 1].weight_kg - weightPoints[0].weight_kg).toFixed(1))
+      : null;
+  const latestBodyFat = bodyFatPoints.length ? bodyFatPoints[bodyFatPoints.length - 1].body_fat_pct : null;
+  const hasBodyFat = bodyFatPoints.length > 0;
 
   const sleepDebt = data.sleep_debt;
   const illness = data.illness_warning;
@@ -231,7 +246,90 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
         </div>
       </div>
 
-      {/* Steps & Body Weight */}
+      {/* Body Weight & Body Fat (Insmart Scale / Fitbit / OpenGym) */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-base font-semibold text-white flex items-center gap-2">
+              <Scale className="w-4 h-4 text-cyan-400" />
+              Körpergewicht & Körperfett
+            </h3>
+            <p className="text-xs text-slate-400">Insmart Waage · Fitbit · OpenGym</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {latestWeight !== null && (
+              <span className="rounded-xl bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 text-xs font-semibold text-cyan-200 tabular-nums">
+                {latestWeight.toFixed(1).replace(".", ",")} kg
+              </span>
+            )}
+            {weightDelta !== null && (
+              <span className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-1 text-xs text-slate-300 tabular-nums">
+                {weightDelta > 0 ? `+${weightDelta.toFixed(1).replace(".", ",")}` : weightDelta.toFixed(1).replace(".", ",")} kg ({days}T)
+              </span>
+            )}
+            {latestBodyFat !== null && (
+              <span className="rounded-xl bg-purple-500/15 border border-purple-500/30 px-2.5 py-1 text-xs font-semibold text-purple-200 tabular-nums">
+                {latestBodyFat.toFixed(1).replace(".", ",")} % KFA
+              </span>
+            )}
+          </div>
+        </div>
+        {bodyPoints.length > 0 ? (
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={bodyPoints}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                <XAxis dataKey="shortDate" tick={{ fill: "#94a3b8", fontSize: 11 }} />
+                <YAxis
+                  yAxisId="left"
+                  domain={["dataMin - 1", "dataMax + 1"]}
+                  tick={{ fill: "#22d3ee", fontSize: 11 }}
+                  unit=" kg"
+                />
+                {hasBodyFat && (
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    domain={["dataMin - 1", "dataMax + 1"]}
+                    tick={{ fill: "#a855f7", fontSize: 11 }}
+                    unit="%"
+                  />
+                )}
+                <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", borderRadius: 12, fontSize: 12 }} />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="weight_kg"
+                  name="Gewicht (kg)"
+                  stroke="#22d3ee"
+                  strokeWidth={2.4}
+                  dot={{ r: 3, fill: "#22d3ee" }}
+                  connectNulls
+                />
+                {hasBodyFat && (
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="body_fat_pct"
+                    name="Körperfett (%)"
+                    stroke="#a855f7"
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    dot={{ r: 3, fill: "#a855f7" }}
+                    connectNulls
+                  />
+                )}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="h-28 flex items-center justify-center text-xs text-slate-500 text-center px-4">
+            Noch keine Waage-Daten vorhanden — Insmart Waage über Fitbit / Health Connect verbinden und Sync ausführen.
+          </div>
+        )}
+      </div>
+
+      {/* Steps & Correlations */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="glass-card rounded-2xl p-5">
           <h3 className="text-base font-semibold text-white flex items-center gap-2 mb-3">

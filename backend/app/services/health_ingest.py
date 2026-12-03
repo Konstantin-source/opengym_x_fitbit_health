@@ -56,6 +56,18 @@ def _to_float(val: Any) -> float | None:
         return None
 
 
+def _normalize_body_fat(raw: Any) -> float | None:
+    """Normalize body fat percentage (supports 0..1 fractions or 3..70 percentages)."""
+    val = _to_float(raw)
+    if val is None or val <= 0:
+        return None
+    if val <= 1.0:
+        val *= 100.0
+    if 3.0 <= val <= 70.0:
+        return round(val, 1)
+    return None
+
+
 def _upsert_health_days(db_path: str, daily_map: dict[str, dict[str, Any]], source: str) -> int:
     """Merge partial daily metrics into health_daily without clobbering existing fields."""
     if not daily_map:
@@ -69,9 +81,9 @@ def _upsert_health_days(db_path: str, daily_map: dict[str, dict[str, Any]], sour
                 INSERT INTO health_daily (
                     date, source, sleep_minutes, sleep_deep_min, sleep_rem_min, sleep_light_min,
                     sleep_score, hrv_rmssd, resting_hr, steps, active_minutes, calories_active,
-                    spo2_pct, respiratory_rate, weight_kg, raw_json, updated_at
+                    spo2_pct, respiratory_rate, weight_kg, body_fat_pct, raw_json, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(date) DO UPDATE SET
                     source = excluded.source,
                     sleep_minutes = COALESCE(excluded.sleep_minutes, health_daily.sleep_minutes),
@@ -87,6 +99,7 @@ def _upsert_health_days(db_path: str, daily_map: dict[str, dict[str, Any]], sour
                     spo2_pct = COALESCE(excluded.spo2_pct, health_daily.spo2_pct),
                     respiratory_rate = COALESCE(excluded.respiratory_rate, health_daily.respiratory_rate),
                     weight_kg = COALESCE(excluded.weight_kg, health_daily.weight_kg),
+                    body_fat_pct = COALESCE(excluded.body_fat_pct, health_daily.body_fat_pct),
                     raw_json = COALESCE(excluded.raw_json, health_daily.raw_json),
                     updated_at = excluded.updated_at
                 """,
@@ -106,6 +119,7 @@ def _upsert_health_days(db_path: str, daily_map: dict[str, dict[str, Any]], sour
                     fields.get("spo2_pct"),
                     fields.get("respiratory_rate"),
                     fields.get("weight_kg"),
+                    fields.get("body_fat_pct"),
                     json.dumps(fields, ensure_ascii=False),
                     now_iso,
                 ),
@@ -217,6 +231,16 @@ def _process_hc_record(record: dict[str, Any], daily: dict[str, dict[str, Any]])
         kg = _to_float((w.get("inKilograms") if isinstance(w, dict) else None) or record.get("kilograms") or record.get("kg") or record.get("value"))
         if kg is not None and kg > 0:
             bucket["weight_kg"] = round(kg, 2)
+        return
+
+    # Body Fat
+    if "bodyfat" in rtype or "body_fat" in rtype:
+        bf_obj = record.get("bodyFat") if isinstance(record.get("bodyFat"), dict) else record
+        pct = _normalize_body_fat(
+            bf_obj.get("percentage") or bf_obj.get("value") or record.get("percentage") or record.get("value")
+        )
+        if pct is not None:
+            bucket["body_fat_pct"] = pct
 
 
 def _ingest_flat_day(entry: dict[str, Any], daily: dict[str, dict[str, Any]]) -> None:
@@ -239,14 +263,21 @@ def _ingest_flat_day(entry: dict[str, Any], daily: dict[str, dict[str, Any]]) ->
         "spo2_pct": ("spo2_pct", "spo2"),
         "respiratory_rate": ("respiratory_rate", "respiratoryRate"),
         "weight_kg": ("weight_kg", "weightKg", "weight"),
+        "body_fat_pct": ("body_fat_pct", "bodyFatPct", "body_fat", "bodyFat"),
     }
     for target, keys in field_aliases.items():
         for k in keys:
             if entry.get(k) is not None:
-                val = _to_float(entry.get(k))
-                if val is not None:
-                    b[target] = int(val) if target == "steps" else val
-                    break
+                if target == "body_fat_pct":
+                    norm = _normalize_body_fat(entry.get(k))
+                    if norm is not None:
+                        b[target] = norm
+                        break
+                else:
+                    val = _to_float(entry.get(k))
+                    if val is not None:
+                        b[target] = int(val) if target == "steps" else val
+                        break
 
     if b.get("sleep_minutes") is None and entry.get("sleepHours") is not None:
         hrs = _to_float(entry.get("sleepHours"))
@@ -397,6 +428,8 @@ def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
         "dailyRespiratoryRate",
         "dailyOxygenSaturation",
         "weight",
+        "bodyFat",
+        "bodyFatPercentage",
     ):
         sub = dp.get(sub_key)
         if not isinstance(sub, dict):
@@ -535,6 +568,20 @@ def parse_google_health_datapoints(
                 val = _to_float(w_obj.get("weightKilograms") or w_obj.get("kilograms") or w_obj.get("kg") or w_obj.get("value"))
                 if val is not None and val > 0:
                     day_bucket["weight_kg"] = round(val, 2)
+
+        elif metric_kind == "body_fat":
+            bf_obj = (
+                dp.get("bodyFat")
+                if isinstance(dp.get("bodyFat"), dict)
+                else dp.get("bodyFatPercentage")
+                if isinstance(dp.get("bodyFatPercentage"), dict)
+                else dp
+            )
+            pct = _normalize_body_fat(
+                bf_obj.get("percentage") or bf_obj.get("bodyFatPercentage") or bf_obj.get("value")
+            )
+            if pct is not None:
+                day_bucket["body_fat_pct"] = pct
 
 
 def _parse_steps_rollup_buckets(buckets: list[Any]) -> list[dict[str, Any]]:
@@ -895,6 +942,12 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
         (
             "weight",
             "weight",
+            [f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"'],
+            None,
+        ),
+        (
+            "body_fat",
+            "body-fat",
             [f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"'],
             None,
         ),

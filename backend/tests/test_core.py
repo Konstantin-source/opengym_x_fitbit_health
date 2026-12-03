@@ -21,6 +21,7 @@ from app.services.demo_seed import seed_demo_data
 from app.services.health_ingest import (
     _build_step_windows,
     _parse_steps_rollup_buckets,
+    _upsert_health_days,
     ingest_health_payload,
     parse_google_health_datapoints,
 )
@@ -539,3 +540,62 @@ def test_journal_proxy_routes(isolated_env, monkeypatch: pytest.MonkeyPatch):
         assert health_res.status_code == 502
     finally:
         get_settings.cache_clear()
+
+
+def test_google_health_body_fat_and_migration(tmp_path: Path):
+    import sqlite3
+
+    # 1. Verify idempotent migration adds body_fat_pct to legacy health_daily
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy_db)
+    conn.execute(
+        """
+        CREATE TABLE health_daily (
+            date TEXT PRIMARY KEY,
+            source TEXT NOT NULL DEFAULT 'health_connect',
+            sleep_minutes REAL,
+            sleep_deep_min REAL,
+            sleep_rem_min REAL,
+            sleep_light_min REAL,
+            sleep_score REAL,
+            hrv_rmssd REAL,
+            resting_hr REAL,
+            steps INTEGER,
+            active_minutes REAL,
+            calories_active REAL,
+            spo2_pct REAL,
+            respiratory_rate REAL,
+            weight_kg REAL,
+            raw_json TEXT,
+            updated_at TEXT
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(str(legacy_db))
+    conn = sqlite3.connect(legacy_db)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(health_daily)").fetchall()}
+    conn.close()
+    assert "body_fat_pct" in cols
+
+    # 2. Verify Google Health body-fat percentage & fraction parsing + upsert
+    daily: dict[str, dict] = {}
+    parse_google_health_datapoints(
+        "body_fat",
+        [
+            {"bodyFat": {"sampleTime": "2026-12-01T07:15:00Z", "percentage": 17.4}},
+            {"bodyFat": {"sampleTime": "2026-12-02T07:15:00Z", "percentage": 0.168}},
+        ],
+        daily,
+    )
+    assert daily["2026-12-01"]["body_fat_pct"] == 17.4
+    assert daily["2026-12-02"]["body_fat_pct"] == 16.8
+
+    updated = _upsert_health_days(str(legacy_db), daily, source="google_health")
+    assert updated == 2
+    conn = sqlite3.connect(legacy_db)
+    rows = conn.execute("SELECT date, body_fat_pct FROM health_daily ORDER BY date ASC").fetchall()
+    conn.close()
+    assert rows == [("2026-12-01", 17.4), ("2026-12-02", 16.8)]
