@@ -35,6 +35,9 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://server.tail2d2f40.ts.net:8686/api/sync/google/callback}
 
+      # 1-Klick-Switcher zum Companion Journal (Tailscale Serve HTTPS)
+      JOURNAL_URL: ${JOURNAL_URL:-https://server.tail2d2f40.ts.net:5555}
+
     volumes:
       - /opt/pulsegym/data:/data
       # Read-only Mount des bestehenden OpenGym-Datenverzeichnisses:

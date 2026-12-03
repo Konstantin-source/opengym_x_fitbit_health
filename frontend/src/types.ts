@@ -203,6 +203,7 @@ export interface DashboardOverview {
     google_configured: boolean;
     google_connected: boolean;
     google_needs_reauth: boolean;
+    journal_url?: string;
   };
 }
 

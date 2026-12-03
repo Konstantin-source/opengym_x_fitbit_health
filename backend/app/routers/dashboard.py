@@ -69,6 +69,7 @@ def get_overview(
             "google_configured": bool(settings.google_client_id and settings.google_client_secret),
             "google_connected": bool(oauth_row),
             "google_needs_reauth": bool(oauth_row["needs_reauth"]) if oauth_row else False,
+            "journal_url": settings.journal_url,
         },
     }
 

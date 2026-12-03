@@ -383,6 +383,7 @@ def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
         interval.get("startTime"),
         dp.get("endTime"),
         dp.get("civilEndTime"),
+        dp.get("sampleTime"),
     ):
         d = _extract_date(candidate)
         if d:
@@ -406,6 +407,7 @@ def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
             sub_iv.get("endTime"),
             sub_iv.get("civilStartTime"),
             sub_iv.get("startTime"),
+            sub.get("sampleTime"),
         ):
             d = _extract_date(candidate)
             if d:
@@ -526,9 +528,13 @@ def parse_google_health_datapoints(
 
         elif metric_kind == "weight":
             w_obj = dp.get("weight") if isinstance(dp.get("weight"), dict) else dp
-            val = _to_float(w_obj.get("weightKilograms") or w_obj.get("kilograms") or w_obj.get("kg") or w_obj.get("value"))
-            if val is not None and val > 0:
-                day_bucket["weight_kg"] = round(val, 2)
+            grams = _to_float(w_obj.get("weightGrams"))
+            if grams is not None and grams > 0:
+                day_bucket["weight_kg"] = round(grams / 1000.0, 2)
+            else:
+                val = _to_float(w_obj.get("weightKilograms") or w_obj.get("kilograms") or w_obj.get("kg") or w_obj.get("value"))
+                if val is not None and val > 0:
+                    day_bucket["weight_kg"] = round(val, 2)
 
 
 def _parse_steps_rollup_buckets(buckets: list[Any]) -> list[dict[str, Any]]:
@@ -538,8 +544,8 @@ def _parse_steps_rollup_buckets(buckets: list[Any]) -> list[dict[str, Any]]:
         if not isinstance(b, dict):
             continue
         rng = b.get("range") or {}
-        st_obj = rng.get("start") or {}
-        en_obj = rng.get("end") or {}
+        st_obj = rng.get("start") or b.get("civilStartTime") or {}
+        en_obj = rng.get("end") or b.get("civilEndTime") or {}
         st_date = (st_obj.get("date") if isinstance(st_obj, dict) else None) or b.get("date")
         en_date = en_obj.get("date") if isinstance(en_obj, dict) else None
         st = b.get("startTime") or (st_obj if isinstance(st_obj, str) else None)

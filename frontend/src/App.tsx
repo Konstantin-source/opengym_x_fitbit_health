@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { ArrowLeftRight, Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { PulseGymLogo } from "./components/PulseGymLogo";
 import type { DashboardOverview, TabKey } from "./types";
@@ -57,16 +57,33 @@ export const App: React.FC = () => {
     { key: "settings", label: "Sync", icon: <Settings className="w-5 h-5" /> },
   ];
 
+  const journalUrl = data?.integrations?.journal_url || "https://server.tail2d2f40.ts.net:5555";
+
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#0c1220] px-4 py-6">
-        <div className="flex items-center gap-3 px-2 mb-8">
+        <div className="flex items-center gap-3 px-2 mb-4">
           <PulseGymLogo size={38} />
           <div>
             <div className="font-bold text-white leading-tight tracking-tight">PulseGym</div>
             <div className="text-[11px] text-slate-400">OpenGym × Fitbit × AI</div>
           </div>
+        </div>
+
+        {/* 1-Click App Switcher */}
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-900/90 border border-slate-800 p-1 mb-6">
+          <span className="text-center py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            PulseGym
+          </span>
+          <a
+            href={journalUrl}
+            className="text-center py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition inline-flex items-center justify-center gap-1"
+            title="Zu Journal wechseln"
+          >
+            <span>Journal</span>
+            <ArrowLeftRight className="w-3 h-3" />
+          </a>
         </div>
 
         <nav className="space-y-1.5 flex-1">
@@ -108,6 +125,14 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href={journalUrl}
+              className="md:hidden inline-flex items-center gap-1 rounded-full bg-slate-900 border border-slate-800 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:text-white"
+              title="Zu Journal wechseln"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+              <span>Journal</span>
+            </a>
             {data?.readiness.score !== null && data?.readiness.score !== undefined && (
               <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums">
                 Readiness {data.readiness.score}

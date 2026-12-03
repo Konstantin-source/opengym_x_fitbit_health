@@ -499,3 +499,24 @@ def test_build_step_windows():
     assert windows[0] == ("2026-12-01T09:00:00Z", "2026-12-03T09:00:00Z")
     assert windows[1] == ("2026-11-29T09:00:00Z", "2026-12-01T09:00:00Z")
     assert windows[2] == ("2026-11-28T09:00:00Z", "2026-11-29T09:00:00Z")
+
+
+def test_google_health_civil_steps_rollup_and_weight_grams():
+    pts = _parse_steps_rollup_buckets(
+        [
+            {
+                "civilStartTime": {"date": {"year": 2026, "month": 12, "day": 2}},
+                "civilEndTime": {"date": {"year": 2026, "month": 12, "day": 3}},
+                "steps": {"countSum": "9840"},
+            }
+        ]
+    )
+    daily: dict[str, dict] = {}
+    parse_google_health_datapoints("steps", pts, daily)
+    parse_google_health_datapoints(
+        "weight",
+        [{"weight": {"sampleTime": "2026-12-02T07:30:00Z", "weightGrams": 81400}}],
+        daily,
+    )
+    assert daily["2026-12-02"]["steps"] == 9840
+    assert daily["2026-12-02"]["weight_kg"] == 81.4
