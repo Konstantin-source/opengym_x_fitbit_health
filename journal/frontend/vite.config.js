@@ -10,8 +10,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Journal',
-        short_name: 'Journal',
+        name: 'PulseJournal',
+        short_name: 'PulseJournal',
         description: 'Interaktives Lebens-Tagebuch mit Zielen, Menschen und Erfolgs-Pinnwand',
         theme_color: '#090d16',
         background_color: '#090d16',

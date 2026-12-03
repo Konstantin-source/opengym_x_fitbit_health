@@ -69,22 +69,45 @@ onUnmounted(() => {
     <div class="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 shrink-0">
         <router-link to="/" class="flex items-center gap-2.5 group shrink-0">
-          <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-[#162238] to-[#090f1d] border border-emerald-400/40 flex items-center justify-center shadow-[0_0_12px_rgba(16,185,129,0.22)] group-hover:scale-105 transition">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <path d="M4 12h3.5l2.5-5.5L13.5 18l2.5-6h4" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
+          <svg width="34" height="34" viewBox="0 0 64 64" fill="none" class="shrink-0 group-hover:scale-105 transition drop-shadow-[0_0_10px_rgba(16,185,129,0.22)]" aria-label="PulseJournal Logo">
+            <defs>
+              <linearGradient id="pj-nav-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#162238"/>
+                <stop offset="100%" stop-color="#090f1d"/>
+              </linearGradient>
+              <linearGradient id="pj-nav-rim" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399" stop-opacity="0.6"/>
+                <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.3"/>
+                <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.55"/>
+              </linearGradient>
+              <linearGradient id="pj-nav-pulse" x1="16" y1="32" x2="48" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399"/>
+                <stop offset="55%" stop-color="#2dd4bf"/>
+                <stop offset="100%" stop-color="#38bdf8"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#pj-nav-bg)" stroke="url(#pj-nav-rim)" stroke-width="2"/>
+            <path d="M16 5.5H48" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.2" stroke-linecap="round"/>
+            <rect x="14" y="15" width="36" height="34" rx="5.5" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.6"/>
+            <path d="M21 15.5V48.5" stroke="#cbd5e1" stroke-opacity="0.28" stroke-width="1.5"/>
+            <path d="M26 21.5H43" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M26 42.5H39" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M17 32.5H23.5L27.5 22.5L32.5 41.5L37 28L40 32.5H47" stroke="url(#pj-nav-pulse)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">
+            <span class="hidden sm:inline">PulseJournal</span>
+            <span class="sm:hidden">Journal</span>
           </span>
-          <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">Journal</span>
         </router-link>
 
         <!-- 1-Click Switcher to PulseGym (Desktop) -->
         <div class="hidden lg:inline-flex items-center gap-0.5 rounded-xl bg-slate-900/90 border border-slate-800 p-0.5">
-          <span class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-            Journal
+          <span class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
+            PulseJournal
           </span>
           <a
             :href="pulsegymUrl"
-            class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition"
+            class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition whitespace-nowrap"
             title="Zu PulseGym wechseln"
           >
             PulseGym ⇄

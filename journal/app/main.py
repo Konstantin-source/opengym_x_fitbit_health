@@ -22,13 +22,13 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Journal — Interaktives Lebens-Tagebuch", lifespan=lifespan)
+app = FastAPI(title="PulseJournal — Interaktives Lebens-Tagebuch", lifespan=lifespan)
 app.include_router(api_router, prefix="/api")
 
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "app": "Journal", "pulsegym_url": settings.PULSEGYM_URL}
+    return {"status": "ok", "app": "PulseJournal", "pulsegym_url": settings.PULSEGYM_URL}
 
 
 # Serve built Vue 3 frontend (registered AFTER /api and /health)
