@@ -1,0 +1,14 @@
+# Beispiel-Caddyfile für HTTPS im Heimnetz/VPN (ohne Port-Forwarding nach außen)
+# Variante B (ohne eigene Domain, internes Zertifikat):
+:443 {
+    tls internal
+    reverse_proxy journal:8000
+}
+
+# Variante A (mit eigener Domain + DNS-01-Challenge, z. B. Cloudflare):
+# journal.deinedomain.de {
+#     tls {
+#         dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+#     }
+#     reverse_proxy journal:8000
+# }

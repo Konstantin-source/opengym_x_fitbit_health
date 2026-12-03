@@ -1,0 +1,27 @@
+[project]
+name = "journal"
+version = "0.2.0"
+description = "Journal — Interaktives KI-Tagebuch mit Zielen, Kontakten und Erfolgs-Pinnwand"
+readme = "README.md"
+authors = [
+    { name = "Timo-source", email = "zimmermanntimo2305@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.162.0",
+    "google-genai>=2.34.0",
+    "pillow>=11.0.0",
+    "pillow-heif>=0.21.0",
+    "pydantic>=2.14.3",
+    "pydantic-settings>=2.16.2",
+    "pytest>=9.2.0",
+    "python-multipart>=0.0.33",
+    "sqlmodel>=0.0.48",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

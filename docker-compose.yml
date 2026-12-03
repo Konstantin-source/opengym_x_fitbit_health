@@ -35,8 +35,12 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://server.tail2d2f40.ts.net:8686/api/sync/google/callback}
 
-      # 1-Klick-Switcher zum Companion Journal (Tailscale Serve HTTPS)
-      JOURNAL_URL: ${JOURNAL_URL:-https://server.tail2d2f40.ts.net:5555}
+      # 1-Klick-Switcher & interner Reverse-Proxy zum Companion Journal (/journal/)
+      JOURNAL_URL: ${JOURNAL_URL:-/journal/}
+      JOURNAL_INTERNAL_URL: ${JOURNAL_INTERNAL_URL:-http://journal:8000}
+
+    depends_on:
+      - journal
 
     volumes:
       - /opt/pulsegym/data:/data
@@ -48,3 +52,30 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  journal:
+    build: ./journal
+    container_name: pulsegym_journal
+    restart: unless-stopped
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_COACH_MODEL: ${GEMINI_COACH_MODEL:-}
+      DATABASE_URL: sqlite:////data/journal.db
+      MEDIA_DIR: /data/media
+      MONTHLY_BUDGET_CAP_EUR: ${MONTHLY_BUDGET_CAP_EUR:-10.0}
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      OPENGYM_DATA_DIR: /opengym-data
+      OPENGYM_UID: ${OPENGYM_UID:-}
+      BASE_PATH: /journal
+      PULSEGYM_URL: /
+    volumes:
+      - /opt/journal/data:/data
+      - /opt/openGym/data:/opengym-data:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

@@ -1,0 +1,30 @@
+services:
+  journal:
+    build: .
+    container_name: journal_app
+    restart: unless-stopped
+    ports:
+      # Gebunden fuer Tailscale Serve HTTPS (tailscale serve --bg --https=5555 http://127.0.0.1:5555)
+      - "127.0.0.1:5555:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-3.8-flash}
+      - GEMINI_COACH_MODEL=${GEMINI_COACH_MODEL:-}
+      - DATABASE_URL=sqlite:////data/journal.db
+      - MEDIA_DIR=/data/media
+      - MONTHLY_BUDGET_CAP_EUR=${MONTHLY_BUDGET_CAP_EUR:-10.0}
+      - HOST=0.0.0.0
+      - PORT=8000
+      - OPENGYM_DATA_DIR=${OPENGYM_DATA_DIR:-/opengym-data}
+      - OPENGYM_UID=${OPENGYM_UID:-}
+      - PULSEGYM_URL=${PULSEGYM_URL:-https://server.tail2d2f40.ts.net:8686}
+    volumes:
+      - /opt/journal/data:/data
+      - ${OPENGYM_HOST_DATA_DIR:-/opt/openGym/data}:/opengym-data:ro
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

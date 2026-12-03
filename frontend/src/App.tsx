@@ -57,7 +57,7 @@ export const App: React.FC = () => {
     { key: "settings", label: "Sync", icon: <Settings className="w-5 h-5" /> },
   ];
 
-  const journalUrl = data?.integrations?.journal_url || "https://server.tail2d2f40.ts.net:5555";
+  const journalUrl = data?.integrations?.journal_url || "/journal/";
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col md:flex-row">

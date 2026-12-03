@@ -6,10 +6,11 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+import httpx
 
 from app.config import get_settings
 from app.database import get_conn, init_db
@@ -80,6 +81,83 @@ def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
+_HOP_BY_HOP_REQ_HEADERS = {"host", "connection", "content-length", "accept-encoding"}
+_HOP_BY_HOP_RESP_HEADERS = {
+    "content-encoding",
+    "transfer-encoding",
+    "content-length",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "upgrade",
+}
+
+
+@app.get("/journal")
+def journal_root_redirect() -> RedirectResponse:
+    """Ensure /journal redirects to /journal/ so relative assets & SPA router work."""
+    return RedirectResponse(url="/journal/", status_code=307)
+
+
+@app.api_route(
+    "/journal/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+)
+async def proxy_journal(path: str, request: Request) -> Response:
+    """Reverse-proxy /journal/* requests internally to the Journal companion service."""
+    settings = get_settings()
+    base = settings.journal_internal_url.strip().rstrip("/")
+    if not base:
+        return JSONResponse(
+            {"detail": "Journal-Service ist nicht konfiguriert."},
+            status_code=502,
+        )
+
+    target = f"{base}/{path}"
+    if request.url.query:
+        target = f"{target}?{request.url.query}"
+
+    fwd_headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in _HOP_BY_HOP_REQ_HEADERS
+    }
+    body = await request.body()
+
+    try:
+        async with httpx.AsyncClient(timeout=180.0, follow_redirects=False) as client:
+            upstream = await client.request(
+                method=request.method,
+                url=target,
+                headers=fwd_headers,
+                content=body,
+            )
+    except httpx.TimeoutException:
+        return JSONResponse(
+            {"detail": "Journal-Service antwortet nicht rechtzeitig (Timeout)."},
+            status_code=504,
+        )
+    except httpx.RequestError:
+        return JSONResponse(
+            {"detail": "Journal-Service nicht erreichbar (startet eventuell noch)."},
+            status_code=502,
+        )
+
+    resp_headers = {
+        k: v
+        for k, v in upstream.headers.items()
+        if k.lower() not in _HOP_BY_HOP_RESP_HEADERS
+    }
+    return Response(
+        content=upstream.content,
+        status_code=upstream.status_code,
+        headers=resp_headers,
+    )
+
+
 def _configure_static(application: FastAPI) -> None:
     static_root = Path(get_settings().static_dir)
     if not static_root.exists():
@@ -91,7 +169,7 @@ def _configure_static(application: FastAPI) -> None:
 
     @application.get("/{full_path:path}")
     def serve_spa(full_path: str):
-        if full_path.startswith("api/"):
+        if full_path.startswith(("api/", "journal")):
             raise HTTPException(status_code=404, detail="Not found")
         candidate = static_root / full_path
         if full_path and candidate.is_file():

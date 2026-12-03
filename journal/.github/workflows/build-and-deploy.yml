@@ -1,0 +1,99 @@
+name: Build, Test, Push & Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-push-deploy:
+    runs-on: self-hosted
+
+    env:
+      IMAGE_NAME: journal
+      COMPOSE_PROJECT_NAME: journal
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker Image
+        run: |
+          docker build \
+            -t ${{ env.IMAGE_NAME }}:latest \
+            -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            .
+
+      - name: Run Automated Test Suite in Container
+        run: |
+          docker run --rm \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            uv run --no-sync pytest -v
+
+      - name: Deploy Container on Self-Hosted Host
+        env:
+          SECRET_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VAR_GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          VAR_GEMINI_COACH_MODEL: ${{ vars.GEMINI_COACH_MODEL }}
+        run: |
+          set -euo pipefail
+
+          # Preserve API key from GitHub Secrets, host env file, or any container running on :5555 / journal_app / antigravity_app
+          PORT_CONTAINERS=$(docker ps -aq --filter "publish=5555" || true)
+          if [ -n "${SECRET_GEMINI_API_KEY}" ]; then
+            export GEMINI_API_KEY="${SECRET_GEMINI_API_KEY}"
+          elif [ -f "$HOME/.journal.env" ]; then
+            set -a && source "$HOME/.journal.env" && set +a
+          elif [ -f "$HOME/.antigravity.env" ]; then
+            set -a && source "$HOME/.antigravity.env" && set +a
+          elif docker inspect journal_app >/dev/null 2>&1; then
+            EXISTING_KEY=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' journal_app | grep '^GEMINI_API_KEY=' | cut -d'=' -f2- || true)
+            export GEMINI_API_KEY="${EXISTING_KEY}"
+          elif docker inspect antigravity_app >/dev/null 2>&1; then
+            EXISTING_KEY=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' antigravity_app | grep '^GEMINI_API_KEY=' | cut -d'=' -f2- || true)
+            export GEMINI_API_KEY="${EXISTING_KEY}"
+          elif [ -n "${PORT_CONTAINERS}" ]; then
+            FIRST_CID=$(echo "${PORT_CONTAINERS}" | head -n 1)
+            EXISTING_KEY=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${FIRST_CID}" | grep '^GEMINI_API_KEY=' | cut -d'=' -f2- || true)
+            export GEMINI_API_KEY="${EXISTING_KEY}"
+          else
+            export GEMINI_API_KEY=""
+          fi
+
+          export GEMINI_MODEL="${VAR_GEMINI_MODEL:-${GEMINI_MODEL:-gemini-3.8-flash}}"
+          export GEMINI_COACH_MODEL="${VAR_GEMINI_COACH_MODEL:-${GEMINI_COACH_MODEL:-}}"
+
+          # Stop & remove any existing container occupying port 5555 (including legacy antigravity_app)
+          if [ -n "${PORT_CONTAINERS}" ]; then
+            echo "Removing existing container(s) on port 5555: ${PORT_CONTAINERS}"
+            docker rm -f ${PORT_CONTAINERS} || true
+          fi
+
+          if docker inspect antigravity_app >/dev/null 2>&1; then
+            docker rm -f antigravity_app || true
+          fi
+
+          if docker inspect journal_app >/dev/null 2>&1; then
+            docker rm -f journal_app || true
+          fi
+
+          docker compose up -d --force-recreate --remove-orphans
+
+      - name: Verify Deployment Healthcheck
+        run: |
+          for i in $(seq 1 20); do
+            if curl -sf http://localhost:5555/health; then
+              echo ""
+              echo "Deployment healthy!"
+              exit 0
+            fi
+            echo "Waiting for journal_app ($i/20)..."
+            sleep 2
+          done
+          docker logs journal_app --tail 50 || true
+          exit 1
+
+      - name: Cleanup Old Dangling Images
+        if: always()
+        run: docker image prune -f

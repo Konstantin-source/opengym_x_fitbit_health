@@ -1,0 +1,800 @@
+from datetime import date, datetime, timedelta, timezone
+import io
+import json
+from fastapi.testclient import TestClient
+from PIL import Image
+import pytest
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.analytics.insights import compute_what_helps_me
+from app.db.database import get_session
+from app.llm import BudgetExceededError, check_budget, get_monthly_usage
+from app.main import app
+from app.models.schemas import AiUsageEntity, EntryEntity, GoalEntity, GoalLogEntity, InteractionEntity, KanbanCardEntity, PersonEntity
+
+
+@pytest.fixture()
+def test_session(tmp_path):
+    db_file = tmp_path / "test_journal.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield session
+
+
+@pytest.fixture()
+def client(test_session, tmp_path, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "MEDIA_DIR", str(tmp_path / "media"))
+    settings.media_path.mkdir(parents=True, exist_ok=True)
+
+    def override_get_session():
+        yield test_session
+
+    app.dependency_overrides[get_session] = override_get_session
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def test_budget_guard_thresholds(test_session):
+    month_key = datetime.now(timezone.utc).strftime("%Y-%m")
+    test_session.add(AiUsageEntity(month_key=month_key, purpose="capture", model="flash", cost_eur=7.5))
+    test_session.commit()
+
+    usage = get_monthly_usage(test_session, month_key)
+    assert usage["status"] == "warning"
+    check_budget(test_session, "week_review")  # Allowed under 9 EUR
+
+    test_session.add(AiUsageEntity(month_key=month_key, purpose="capture", model="flash", cost_eur=1.8))
+    test_session.commit()
+    assert get_monthly_usage(test_session, month_key)["status"] == "reserve_only"
+
+    with pytest.raises(BudgetExceededError):
+        check_budget(test_session, "week_review")  # Blocked in reserve
+    check_budget(test_session, "capture")  # Capture still allowed up to 10 EUR
+
+    test_session.add(AiUsageEntity(month_key=month_key, purpose="capture", model="flash", cost_eur=1.0))
+    test_session.commit()
+    with pytest.raises(BudgetExceededError):
+        check_budget(test_session, "capture")
+
+
+def test_capture_and_confirm_flow(client, test_session):
+    # Create a count goal and an existing person
+    g_resp = client.post("/api/goals", json={
+        "title": "Gym & Kraftsport",
+        "emoji": "🏋️",
+        "kind": "count",
+        "target_per_week": 3,
+        "aliases": ["gym", "training"],
+    })
+    assert g_resp.status_code == 200
+    goal_id = g_resp.json()["goal_id"]
+
+    today_str = date.today().isoformat()
+    month_str = today_str[:7]
+
+    # Capture text (works offline via fallback)
+    cap = client.post("/api/entries/capture", data={
+        "entry_date": today_str,
+        "text": "Heute im Gym gewesen und abends mit Alex Pizza gegessen!",
+    })
+    assert cap.status_code == 200
+    draft = cap.json()["draft"]
+    assert any(gl["goal_id"] == goal_id for gl in draft["goal_logs"])
+
+    # Confirm with new person + accepted win
+    conf = client.post(f"/api/entries/{today_str}/confirm", json={
+        "prose": draft["prose"],
+        "title": "Starkes Gym & Pizza",
+        "mood": 9,
+        "energy": 8,
+        "sleep_hours": 8.0,
+        "goal_logs": [{"goal_id": goal_id, "count": 1}],
+        "people": [{"name": "Alex", "circle": "Enge Freunde", "kind": "persönlich", "summary": "Pizza"}],
+        "accepted_wins": [{"title": "100kg Bankdrücken", "category": "Sport", "size": "big", "emoji": "🏋️", "person_names": ["Alex"]}],
+    })
+    assert conf.status_code == 200
+    data = conf.json()
+    assert data["streak_days"] >= 1
+    assert len(data["created_win_ids"]) == 1
+
+    # Verify calendar & pinboard reflect it
+    cal = client.get(f"/api/calendar?month={month_str}").json()
+    day_entry = next(d for d in cal["days"] if d["date"] == today_str)
+    assert day_entry["has_entry"] is True
+    assert day_entry["has_win"] is True
+    assert day_entry["mood"] == 9
+
+
+def test_win_photo_upload_strips_exif_and_creates_thumb(client):
+    win = client.post("/api/wins", json={"title": "Polaroid Test", "category": "Persönlich"}).json()
+    win_id = win["id"]
+
+    # Generate an in-memory PNG/JPEG
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 900), color=(40, 120, 200)).save(buf, format="JPEG")
+    buf.seek(0)
+
+    up = client.post(f"/api/wins/{win_id}/photos", files={"file": ("test.jpg", buf.getvalue(), "image/jpeg")})
+    assert up.status_code == 200
+    photo = up.json()
+    assert photo["width"] == 1200
+    assert client.get(photo["thumb_url"]).status_code == 200
+
+    # Delete photo
+    del_res = client.delete(f"/api/wins/{win_id}/photos/{photo['id']}")
+    assert del_res.status_code == 200
+
+
+def test_people_merge_and_insights(client, test_session):
+    p1 = client.post("/api/people", json={"name": "Alex", "circle": "Enge Freunde"}).json()
+    p2 = client.post("/api/people", json={"name": "Alexander", "circle": "Freunde"}).json()
+
+    test_session.add(InteractionEntity(entry_date="2026-11-10", person_id=p2["id"], kind="persönlich", summary="Kaffee"))
+    test_session.commit()
+
+    merge = client.post("/api/people/merge", json={"source_id": p2["id"], "target_id": p1["id"]})
+    assert merge.status_code == 200
+
+    tl = client.get(f"/api/people/{p1['id']}/timeline").json()
+    assert len(tl["interactions"]) == 1
+    assert "alexander" in tl["person"]["aliases"]
+
+    # Insights needs >= 5 entries
+    for i in range(1, 6):
+        dt = f"2026-11-0{i}"
+        test_session.add(EntryEntity(entry_date=dt, title=f"Tag {i}", prose="...", mood=9 if i <= 2 else 5, sleep_hours=8.0 if i <= 2 else 5.5, status="confirmed"))
+    test_session.commit()
+    ins = compute_what_helps_me(test_session)
+    assert ins["ready"] is True
+    assert ins["factors"][0]["delta"] > 0
+
+
+def test_goals_voice_assistant_create_update_archive_restore_delete(client):
+    # 1. Create via assistant (offline text fallback)
+    resp = client.post("/api/goals/assistant", data={"text": "Neues Ziel: 3x pro Woche joggen gehen"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["actions"]) == 1
+    assert data["actions"][0]["action"] == "create"
+    assert data["actions"][0]["kind"] == "count"
+    assert data["actions"][0]["target_per_week"] == 3.0
+
+    apply_res = client.post("/api/goals/apply-actions", json={"actions": data["actions"]})
+    assert apply_res.status_code == 200
+    created_ids = apply_res.json()["created"]
+    assert len(created_ids) == 1
+    gid = created_ids[0]
+
+    # 2. Update via assistant
+    upd_cmd = client.post("/api/goals/assistant", data={"text": "Erhöhe joggen auf 5x pro Woche"})
+    assert upd_cmd.status_code == 200
+    upd_actions = upd_cmd.json()["actions"]
+    assert upd_actions[0]["action"] == "update"
+    assert upd_actions[0]["goal_id"] == gid
+    assert upd_actions[0]["target_per_week"] == 5.0
+    client.post("/api/goals/apply-actions", json={"actions": upd_actions})
+
+    goals = client.get("/api/goals").json()
+    assert goals[0]["target_per_week"] == 5.0
+
+    # 3. Archive via assistant
+    arch_cmd = client.post("/api/goals/assistant", data={"text": "Archiviere joggen"})
+    assert arch_cmd.status_code == 200
+    assert arch_cmd.json()["actions"][0]["action"] == "archive"
+    client.post("/api/goals/apply-actions", json={"actions": arch_cmd.json()["actions"]})
+
+    assert client.get("/api/goals").json() == []
+    all_goals = client.get("/api/goals?include_archived=true").json()
+    assert len(all_goals) == 1 and all_goals[0]["is_active"] is False
+
+    # 4. Restore via endpoint & permanently delete
+    rest = client.post(f"/api/goals/{gid}/restore")
+    assert rest.status_code == 200
+    assert len(client.get("/api/goals").json()) == 1
+
+    perm_del = client.delete(f"/api/goals/{gid}?permanent=true")
+    assert perm_del.status_code == 200
+    assert client.get("/api/goals?include_archived=true").json() == []
+
+
+def test_wins_voice_assistant_and_edit_flow(client):
+    # Create a goal first so win assistant can link it
+    g = client.post("/api/goals", json={"title": "Laufen", "kind": "count", "target_per_week": 3, "aliases": ["laufen", "km"]}).json()
+
+    # 1. Create win via assistant
+    cmd = client.post("/api/wins/assistant", data={"text": "Neuer Win: Heute 10 km unter 50 Minuten gelaufen!"})
+    assert cmd.status_code == 200
+    actions = cmd.json()["actions"]
+    assert len(actions) == 1
+    assert actions[0]["action"] == "create"
+    assert actions[0]["goal_id"] == g["goal_id"]
+
+    applied = client.post("/api/wins/apply-actions", json={"actions": actions}).json()
+    assert len(applied["created_win_ids"]) == 1
+    wid = applied["created_win_ids"][0]
+
+    # 2. Favorite via assistant
+    fav_cmd = client.post("/api/wins/assistant", data={"text": "Pack meinen letzten Win in die Hall of Fame"})
+    assert fav_cmd.status_code == 200
+    fav_actions = fav_cmd.json()["actions"]
+    assert fav_actions[0]["action"] == "update"
+    assert fav_actions[0]["win_id"] == wid
+    assert fav_actions[0]["is_favorite"] is True
+    client.post("/api/wins/apply-actions", json={"actions": fav_actions})
+
+    # 3. Manual full edit via PATCH
+    patched = client.patch(f"/api/wins/{wid}", json={
+        "title": "10 km Bestzeit",
+        "win_date": "2026-11-20",
+        "quote": "Lief wie von selbst!",
+        "goal_id": g["goal_id"],
+    })
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "10 km Bestzeit"
+    assert patched.json()["win_date"] == "2026-11-20"
+    assert patched.json()["is_favorite"] is True
+
+    # 4. Delete via assistant
+    del_cmd = client.post("/api/wins/assistant", data={"text": "Lösche den Win 10 km Bestzeit"})
+    assert del_cmd.status_code == 200
+    assert del_cmd.json()["actions"][0]["action"] == "delete"
+    client.post("/api/wins/apply-actions", json={"actions": del_cmd.json()["actions"]})
+    assert client.get("/api/wins").json()["wins"] == []
+
+
+def test_capture_creates_accepted_new_goals_and_reset_clears_all(client):
+    today_str = date.today().isoformat()
+    cap = client.post("/api/entries/capture", data={
+        "entry_date": today_str,
+        "text": "Schöner Tag heute. Neues Ziel: 4 Stunden Spanisch lernen",
+    })
+    assert cap.status_code == 200
+    suggestions = cap.json()["draft"]["new_goal_suggestions"]
+    assert len(suggestions) == 1
+    assert suggestions[0]["kind"] == "hours"
+    assert suggestions[0]["target_per_week"] == 4.0
+
+    conf = client.post(f"/api/entries/{today_str}/confirm", json={
+        "prose": "Schöner Tag heute.",
+        "title": "Spanisch gestartet",
+        "mood": 8,
+        "energy": 8,
+        "accepted_new_goals": suggestions,
+    })
+    assert conf.status_code == 200
+    assert len(conf.json()["created_goal_ids"]) == 1
+    assert len(client.get("/api/goals").json()) == 1
+
+    # Reset clears everything cleanly
+    reset_res = client.post("/api/system/reset")
+    assert reset_res.status_code == 200
+    assert client.get("/api/goals?include_archived=true").json() == []
+    assert client.get(f"/api/entries/{today_str}").json()["exists"] is False
+
+
+def test_purge_demo_data_keeps_real_user_data(test_session):
+    from scripts.seed_data import purge_demo_data
+
+    # Insert one demo goal + one real user goal
+    test_session.add(GoalEntity(goal_id="g_work", title="Hauptberuf", kind="hours", target_per_week=38.0))
+    test_session.add(GoalEntity(goal_id="g_eigenes_ziel", title="Gitarre üben", kind="hours", target_per_week=3.0))
+    test_session.commit()
+
+    removed = purge_demo_data(test_session)
+    assert removed["goals"] == 1
+    remaining = test_session.get(GoalEntity, "g_eigenes_ziel")
+    assert remaining is not None
+    assert test_session.get(GoalEntity, "g_work") is None
+
+
+def test_people_network_graph_edges_and_delete(client, test_session):
+    p1 = client.post("/api/people", json={"name": "Mia", "circle": "Enge Freunde"}).json()
+    p2 = client.post("/api/people", json={"name": "Ben", "circle": "Freunde"}).json()
+    p3 = client.post("/api/people", json={"name": "Sam", "circle": "Kolleg·innen"}).json()
+
+    # Same-day interactions WITHOUT explicit relation must NOT create an edge
+    test_session.add(InteractionEntity(entry_date="2026-11-20", person_id=p1["id"], kind="persönlich", summary="Kaffee morgens"))
+    test_session.add(InteractionEntity(entry_date="2026-11-20", person_id=p2["id"], kind="persönlich", summary="Gym abends"))
+    test_session.add(InteractionEntity(entry_date="2026-11-21", person_id=p3["id"], kind="persönlich", summary="Lunch"))
+    test_session.commit()
+
+    net_empty = client.get("/api/people/network").json()
+    assert len(net_empty["nodes"]) == 3
+    assert net_empty["links"] == []
+
+    # Capture fallback: separate mentions on the same day -> 0 connections
+    cap_sep = client.post("/api/entries/capture", data={
+        "entry_date": "2026-11-18",
+        "text": "Morgens mit Mia telefoniert. Abends mit Ben trainiert.",
+    }).json()
+    assert cap_sep["draft"]["person_connections"] == []
+
+    # Capture fallback: explicit togetherness phrasing -> 1 connection
+    cap_tog = client.post("/api/entries/capture", data={
+        "entry_date": "2026-11-19",
+        "text": "Abends zusammen mit Mia und Ben gegessen.",
+    }).json()
+    assert len(cap_tog["draft"]["person_connections"]) == 1
+
+    # Confirm entry with explicit person_connections + manual connection + shared win
+    client.post("/api/entries/2026-11-19/confirm", json={
+        "prose": "Abends zusammen mit Mia und Ben gegessen.",
+        "title": "Abendessen",
+        "mood": 8,
+        "energy": 8,
+        "people": [
+            {"name": "Mia", "matched_person_id": p1["id"], "kind": "persönlich", "summary": "Essen", "vibe": 1},
+            {"name": "Ben", "matched_person_id": p2["id"], "kind": "persönlich", "summary": "Essen", "vibe": 1},
+        ],
+        "person_connections": [
+            {"person_a": "Mia", "person_b": "Ben", "context": "Zusammen gegessen"}
+        ],
+    })
+    client.post("/api/people/connections", json={
+        "person_a_id": p1["id"],
+        "person_b_id": p3["id"],
+        "context": "Projektteam",
+    })
+    client.post("/api/wins", json={
+        "title": "Gemeinsamer Ausflug",
+        "win_date": "2026-11-20",
+        "person_ids": [p1["id"], p2["id"]],
+    })
+
+    net = client.get("/api/people/network")
+    assert net.status_code == 200
+    data = net.json()
+    assert len(data["links"]) == 2
+    mia_ben = next(l for l in data["links"] if {l["source"], l["target"]} == {p1["id"], p2["id"]})
+    assert mia_ben["shared_occasions"] == 1
+    assert mia_ben["shared_wins"] == 1
+    assert mia_ben["weight"] == 3
+    assert "Zusammen gegessen" in mia_ben["contexts"]
+
+    mia_sam = next(l for l in data["links"] if {l["source"], l["target"]} == {p1["id"], p3["id"]})
+    assert mia_sam["contexts"] == ["Projektteam"]
+
+    # Delete manual connection Mia <-> Sam
+    del_conn = client.delete(f"/api/people/connections?person_a_id={p1['id']}&person_b_id={p3['id']}")
+    assert del_conn.status_code == 200
+    net_after_conn = client.get("/api/people/network").json()
+    assert len(net_after_conn["links"]) == 1
+
+    # Delete Ben removes node & edge cleanly
+    del_res = client.delete(f"/api/people/{p2['id']}")
+    assert del_res.status_code == 200
+    net2 = client.get("/api/people/network").json()
+    assert len(net2["nodes"]) == 2
+    assert net2["links"] == []
+
+
+def test_kanban_done_clones_and_attaches_to_day(client):
+    board = client.get("/api/kanban/board")
+    assert board.status_code == 200
+    labels = board.json()["labels"]
+    assert len(labels) >= 8
+    mobile_lbl = next(l for l in labels if l["name"] == "Mobile Comp")
+
+    # Create a card in in_progress
+    created = client.post("/api/kanban/cards", json={
+        "title": "Push Nachrichten anfangen",
+        "status": "in_progress",
+        "label_id": mobile_lbl["id"],
+    }).json()
+    assert created["status"] == "in_progress"
+    assert created["done_date"] is None
+
+    # Move to done -> sets done_date & clones into todo with same label
+    today_str = date.today().isoformat()
+    moved = client.patch(f"/api/kanban/cards/{created['id']}", json={
+        "status": "done",
+        "auto_clone": True,
+    })
+    assert moved.status_code == 200
+    mdata = moved.json()
+    assert mdata["card"]["status"] == "done"
+    assert mdata["card"]["done_date"] == today_str
+    assert mdata["cloned_card"] is not None
+    assert mdata["cloned_card"]["status"] == "todo"
+    assert mdata["cloned_card"]["label_id"] == mobile_lbl["id"]
+
+    # Entry endpoint exposes done_tasks even before an entry is written
+    entry = client.get(f"/api/entries/{today_str}").json()
+    assert len(entry["done_tasks"]) == 1
+    assert entry["done_tasks"][0]["title"] == "Push Nachrichten anfangen"
+    assert entry["done_tasks"][0]["label_name"] == "Mobile Comp"
+
+    # Capture fallback considers done_tasks in highlights & mood
+    cap = client.post("/api/entries/capture", data={
+        "entry_date": today_str,
+        "text": "Heute konzentriert gearbeitet.",
+    }).json()
+    assert any("Push Nachrichten anfangen" in h for h in cap["draft"]["highlights"])
+    assert cap["draft"]["mood"] >= 7
+
+
+def test_patch_entry_full_edit_and_addendum_preserves_edits(client, test_session):
+    from app.config import settings
+
+    g1 = client.post("/api/goals", json={
+        "title": "Lesen",
+        "emoji": "📚",
+        "kind": "hours",
+        "target_per_week": 5,
+    }).json()
+    g2 = client.post("/api/goals", json={
+        "title": "Laufen",
+        "emoji": "🏃",
+        "kind": "count",
+        "target_per_week": 3,
+    }).json()
+    p_existing = client.post("/api/people", json={"name": "Lena", "circle": "Enge Freunde"}).json()
+
+    entry_dt = date.today().isoformat()
+    month_str = entry_dt[:7]
+
+    # Initial capture + confirm
+    cap = client.post("/api/entries/capture", data={
+        "entry_date": entry_dt,
+        "text": "Erste Version vom Tag.",
+    })
+    assert cap.status_code == 200
+
+    conf = client.post(f"/api/entries/{entry_dt}/confirm", json={
+        "prose": "Erste Version vom Tag.",
+        "title": "Erster Titel",
+        "mood": 6,
+        "energy": 6,
+        "sleep_hours": 7.0,
+        "emotions": ["ruhig"],
+        "highlights": ["Kaffee"],
+        "lowlights": ["Regen"],
+        "goal_logs": [{"goal_id": g1["goal_id"], "hours": 1.0}],
+        "people": [{"name": "Lena", "matched_person_id": p_existing["id"], "kind": "Call", "summary": "Kurz telefoniert", "vibe": 1}],
+    })
+    assert conf.status_code == 200
+
+    # Attach fake audio clip in DB + media dir to verify deletion
+    audio_dir = settings.media_path / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    clip_file = audio_dir / "clip_test.webm"
+    clip_file.write_bytes(b"fake-audio")
+    db_entry = test_session.get(EntryEntity, entry_dt)
+    db_entry.audio_clips_json = json.dumps([
+        {"id": "clip-1", "path": "audio/clip_test.webm", "duration_s": 12, "mime": "audio/webm"}
+    ])
+    test_session.commit()
+
+    # Full PATCH edit (all fields + new person + clip deletion)
+    patched = client.patch(f"/api/entries/{entry_dt}", json={
+        "title": "Bearbeiteter Titel",
+        "prose": "Komplett überarbeitete Prosa mit wichtigen Details.",
+        "raw_transcript": "Korrigiertes Original-Transkript.",
+        "mood": 9,
+        "energy": 8,
+        "sleep_hours": 8.5,
+        "emotions": ["stolz", "dankbar"],
+        "highlights": ["Toller Lauf", "Gutes Gespräch"],
+        "lowlights": ["Wenig Zeit"],
+        "goal_logs": [{"goal_id": g2["goal_id"], "count": 1, "note": "8km"}],
+        "people": [
+            {"name": "Lena", "matched_person_id": p_existing["id"], "kind": "persönlich", "summary": "Spaziergang", "vibe": 1},
+            {"name": "Jonas", "circle": "Freunde", "kind": "Nachricht", "summary": "Kurz geschrieben", "vibe": 0, "create_if_new": True},
+        ],
+        "delete_audio_clip_ids": ["clip-1"],
+    })
+    assert patched.status_code == 200
+    pdata = patched.json()
+    assert pdata["title"] == "Bearbeiteter Titel"
+    assert pdata["prose"] == "Komplett überarbeitete Prosa mit wichtigen Details."
+    assert pdata["raw_transcript"] == "Korrigiertes Original-Transkript."
+    assert pdata["mood"] == 9
+    assert pdata["energy"] == 8
+    assert pdata["sleep_hours"] == 8.5
+    assert pdata["emotions"] == ["stolz", "dankbar"]
+    assert pdata["highlights"] == ["Toller Lauf", "Gutes Gespräch"]
+    assert pdata["lowlights"] == ["Wenig Zeit"]
+    assert pdata["audio_clips"] == []
+    assert not clip_file.exists()
+    assert len(pdata["goal_logs"]) == 1
+    assert pdata["goal_logs"][0]["goal_id"] == g2["goal_id"]
+    assert pdata["goal_logs"][0]["title"] == "Laufen"
+    assert len(pdata["interactions"]) == 2
+    assert {i["name"] for i in pdata["interactions"]} == {"Lena", "Jonas"}
+
+    # Verify calendar reflects updated mood, goal, and people
+    cal = client.get(f"/api/calendar?month={month_str}").json()
+    day_row = next(d for d in cal["days"] if d["date"] == entry_dt)
+    assert day_row["title"] == "Bearbeiteter Titel"
+    assert day_row["mood"] == 9
+    assert day_row["goals"][0]["goal_id"] == g2["goal_id"]
+    assert {p["name"] for p in day_row["people"]} == {"Lena", "Jonas"}
+
+    # Verify clear_sleep_hours resets sleep_hours to None
+    cleared = client.patch(f"/api/entries/{entry_dt}", json={"clear_sleep_hours": True}).json()
+    assert cleared["sleep_hours"] is None
+
+    # Verify addendum capture preserves manually edited prose instead of stale draft
+    addendum = client.post("/api/entries/capture", data={
+        "entry_date": entry_dt,
+        "mode": "addendum",
+        "text": "Abends noch kurz gelesen.",
+    })
+    assert addendum.status_code == 200
+    merged_draft = addendum.json()["draft"]
+    assert "Komplett überarbeitete Prosa mit wichtigen Details." in merged_draft["prose"]
+    assert "Abends noch kurz gelesen." in merged_draft["prose"]
+
+    # Delete entry cleanly
+    del_res = client.delete(f"/api/entries/{entry_dt}")
+    assert del_res.status_code == 200
+    assert client.get(f"/api/entries/{entry_dt}").json()["exists"] is False
+
+
+def test_kanban_archive_reorder_and_no_clone_on_false(client, test_session):
+    today_str = date.today().isoformat()
+    yesterday_str = (date.today() - timedelta(days=1)).isoformat()
+
+    # Insert an older done card directly -> should count toward archived_done_count, not done_today_count
+    test_session.add(KanbanCardEntity(title="Alte Aufgabe", status="done", done_date=yesterday_str, position=0))
+    test_session.commit()
+
+    c1 = client.post("/api/kanban/cards", json={"title": "Erste Todo", "status": "todo"}).json()
+    c2 = client.post("/api/kanban/cards", json={"title": "Zweite Todo", "status": "todo"}).json()
+
+    board = client.get("/api/kanban/board").json()
+    assert board["today"] == today_str
+    assert board["done_today_count"] == 0
+    assert board["archived_done_count"] == 1
+
+    # Reorder vertically within todo (c2 before c1)
+    reorder_res = client.post("/api/kanban/cards/reorder", json={
+        "updates": [
+            {"id": c2["id"], "status": "todo", "position": 0},
+            {"id": c1["id"], "status": "todo", "position": 1},
+        ],
+        "auto_clone": False,
+    })
+    assert reorder_res.status_code == 200
+    todo_cards = [c for c in client.get("/api/kanban/board").json()["cards"] if c["status"] == "todo"]
+    assert [c["id"] for c in todo_cards] == [c2["id"], c1["id"]]
+
+    # Move c1 to done with auto_clone=False -> NO cloned card created (cancel-safe flow)
+    moved = client.patch(f"/api/kanban/cards/{c1['id']}", json={"status": "done", "auto_clone": False}).json()
+    assert moved["card"]["status"] == "done"
+    assert moved["card"]["done_date"] == today_str
+    assert moved["cloned_card"] is None
+
+    board2 = client.get("/api/kanban/board").json()
+    assert board2["done_today_count"] == 1
+    assert board2["archived_done_count"] == 1
+    assert len([c for c in board2["cards"] if c["status"] == "todo"]) == 1
+
+
+def test_async_audio_capture_passes_done_tickets_and_optional_review(client, test_session, monkeypatch):
+    from app.rag.capture import CaptureResult, WinCandidateDraft, _build_context_block
+    from app.api import routes as api_routes
+
+    today_str = date.today().isoformat()
+    month_str = today_str[:7]
+
+    # Create a Kanban ticket completed today (with description!)
+    lbl = client.post("/api/kanban/labels", json={"name": "Bachelor", "color": "#ef4444"}).json()
+    card = client.post(
+        "/api/kanban/cards",
+        json={
+            "title": "Kapitel 3 fertig schreiben",
+            "description": "Evaluation + Diagramme sauber formuliert",
+            "status": "done",
+            "label_id": lbl["id"],
+            "done_date": today_str,
+        },
+    ).json()
+    assert card["done_date"] == today_str
+
+    # Verify _build_context_block includes ticket description
+    done_tasks = api_routes._get_done_tasks_for_date(test_session, today_str)
+    ctx_str = _build_context_block(today_str, [], [], [], done_tasks=done_tasks)
+    assert "Kapitel 3 fertig schreiben" in ctx_str
+    assert "Evaluation + Diagramme sauber formuliert" in ctx_str
+
+    captured_calls = []
+
+    def fake_capture_entry(**kwargs):
+        captured_calls.append(("capture", kwargs.get("done_tasks")))
+        return (
+            CaptureResult(
+                transcript="Heute Kapitel 3 fertig geschrieben, lief richtig gut.",
+                prose="Ich habe heute Kapitel 3 fertig geschrieben – es lief richtig gut.",
+                title="Kapitel 3 abgeschlossen",
+                mood=9,
+                energy=8,
+                highlights=["Kapitel 3 fertig geschrieben"],
+                win_candidates=[
+                    WinCandidateDraft(
+                        title="Kapitel 3 der Bachelorarbeit fertig",
+                        description="Evaluation und Diagramme stehen.",
+                        category="Uni",
+                        size="big",
+                        emoji="🎓",
+                    )
+                ],
+                followup_questions=["Wie feierst du den Meilenstein?"],
+            ),
+            None,
+        )
+
+    def fake_merge_addendum(**kwargs):
+        captured_calls.append(("addendum", kwargs.get("done_tasks")))
+        prev = kwargs["existing_draft"]
+        return CaptureResult(
+            transcript=f"{prev.transcript}\n\nAbends noch entspannt spazieren gewesen.",
+            prose=f"{prev.prose}\n\nAbends war ich noch entspannt spazieren.",
+            title="Kapitel 3 & Abendspaziergang",
+            mood=9,
+            energy=7,
+            highlights=["Kapitel 3 fertig geschrieben", "Abendspaziergang"],
+            win_candidates=[],
+            followup_questions=[],
+        )
+
+    monkeypatch.setattr(api_routes, "capture_entry", fake_capture_entry)
+    monkeypatch.setattr(api_routes, "merge_addendum", fake_merge_addendum)
+
+    # 1. Upload first audio -> returns 202 and runs background job
+    resp1 = client.post(
+        "/api/entries/capture-audio",
+        data={"entry_date": today_str, "audio_seconds": "180"},
+        files={"audio_file": ("memo1.webm", b"fake-webm-audio-1", "audio/webm")},
+    )
+    assert resp1.status_code == 202
+    job1_id = resp1.json()["job"]["id"]
+    assert job1_id is not None
+
+    # Done tickets (with description) were passed to Gemini
+    assert len(captured_calls) == 1
+    assert captured_calls[0][0] == "capture"
+    assert any(
+        t["title"] == "Kapitel 3 fertig schreiben" and "Diagramme" in t["description"]
+        for t in captured_calls[0][1]
+    )
+
+    # Entry is IMMEDIATELY confirmed (visible in calendar!) with review_pending=True
+    entry = client.get(f"/api/entries/{today_str}").json()
+    assert entry["exists"] is True
+    assert entry["status"] == "confirmed"
+    assert entry["review_pending"] is True
+    assert len(entry["pending_draft"]["win_candidates"]) == 1
+    assert len(entry["audio_clips"]) == 1
+
+    cal = client.get(f"/api/calendar?month={month_str}").json()
+    day_entry = next(d for d in cal["days"] if d["date"] == today_str)
+    assert day_entry["has_entry"] is True
+
+    # 2. Upload second audio on same day -> runs merge_addendum and preserves unreviewed win candidate
+    resp2 = client.post(
+        "/api/entries/capture-audio",
+        data={"entry_date": today_str, "audio_seconds": "180"},
+        files={"audio_file": ("memo2.webm", b"fake-webm-audio-2", "audio/webm")},
+    )
+    assert resp2.status_code == 202
+    assert len(captured_calls) == 2
+    assert captured_calls[1][0] == "addendum"
+
+    entry2 = client.get(f"/api/entries/{today_str}").json()
+    assert len(entry2["audio_clips"]) == 2
+    assert "Abendspaziergang" in entry2["title"]
+    assert entry2["review_pending"] is True
+    assert len(entry2["pending_draft"]["win_candidates"]) == 1  # Preserved from Audio #1!
+
+    # 3. Global audio-jobs endpoint lists the pending review
+    jobs_overview = client.get("/api/audio-jobs").json()
+    assert jobs_overview["active_count"] == 0
+    assert any(r["entry_date"] == today_str and r["win_candidates_count"] == 1 for r in jobs_overview["pending_reviews"])
+
+    # 4. Dismissing review keeps the saved entry intact without adding wins
+    dismiss = client.post(f"/api/entries/{today_str}/dismiss-review")
+    assert dismiss.status_code == 200
+    entry3 = client.get(f"/api/entries/{today_str}").json()
+    assert entry3["status"] == "confirmed"
+    assert entry3["review_pending"] is False
+    assert entry3["pending_draft"] is None
+    assert client.get("/api/wins").json()["wins"] == []
+
+
+def test_async_audio_error_preserves_file_and_allows_retry(client, monkeypatch):
+    from app.rag.capture import CaptureResult
+    from app.api import routes as api_routes
+
+    entry_dt = "2026-11-25"
+    should_fail = {"flag": True}
+
+    def flaky_capture(**kwargs):
+        if should_fail["flag"]:
+            raise RuntimeError("Temporärer Gemini-Fehler")
+        return (
+            CaptureResult(
+                transcript="Retry hat geklappt.",
+                prose="Die erneute Verarbeitung hat problemlos geklappt.",
+                title="Retry erfolgreich",
+                mood=8,
+                energy=7,
+            ),
+            None,
+        )
+
+    monkeypatch.setattr(api_routes, "capture_entry", flaky_capture)
+
+    resp = client.post(
+        "/api/entries/capture-audio",
+        data={"entry_date": entry_dt, "audio_seconds": "95"},
+        files={"audio_file": ("memo.webm", b"saved-audio-bytes", "audio/webm")},
+    )
+    assert resp.status_code == 202
+    job_id = resp.json()["job"]["id"]
+
+    # Audio is still playable & job is in error state
+    day_state = client.get(f"/api/entries/{entry_dt}").json()
+    assert day_state["exists"] is False
+    assert len(day_state["audio_jobs"]) == 1
+    assert day_state["audio_jobs"][0]["status"] == "error"
+    assert "Temporärer Gemini-Fehler" in day_state["audio_jobs"][0]["error_message"]
+    assert client.get(f"/api/media/{day_state['audio_jobs'][0]['audio_path']}").status_code == 200
+
+    # Retry succeeds
+    should_fail["flag"] = False
+    retry_res = client.post(f"/api/audio-jobs/{job_id}/retry")
+    assert retry_res.status_code == 200
+
+    day_after = client.get(f"/api/entries/{entry_dt}").json()
+    assert day_after["exists"] is True
+    assert day_after["title"] == "Retry erfolgreich"
+    assert day_after["review_pending"] is True
+    assert day_after["audio_jobs"][0]["status"] == "done"
+
+
+def test_compress_audio_clip_fallback_and_ffmpeg_args(tmp_path, monkeypatch):
+    from app import media as media_mod
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_DIR", str(tmp_path / "media"))
+    settings.media_path.mkdir(parents=True, exist_ok=True)
+    clip = media_mod.save_audio_clip("2026-11-29", b"raw-webm-data", "audio/webm", 180.0)
+
+    # 1. Without ffmpeg -> graceful fallback to original
+    monkeypatch.setattr(media_mod.shutil, "which", lambda _name: None)
+    res_fallback = media_mod.compress_audio_clip(clip["path"], "audio/webm", 180.0)
+    assert res_fallback["compressed"] is False
+    assert res_fallback["path"] == clip["path"]
+
+    # 2. With ffmpeg -> invokes 24k mono AAC +faststart and replaces original with .m4a
+    captured_cmd = {}
+
+    def fake_run(cmd, **kwargs):
+        captured_cmd["cmd"] = cmd
+        out_path = cmd[-1]
+        from pathlib import Path
+        Path(out_path).write_bytes(b"compressed-m4a")
+
+        class _P:
+            returncode = 0
+            stderr = b""
+            stdout = ""
+
+        return _P()
+
+    monkeypatch.setattr(media_mod.shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+    monkeypatch.setattr(media_mod.subprocess, "run", fake_run)
+
+    res_comp = media_mod.compress_audio_clip(clip["path"], "audio/webm", 180.0)
+    assert res_comp["compressed"] is True
+    assert res_comp["mime"] == "audio/mp4"
+    assert res_comp["path"].endswith(".m4a")
+    assert "-ac" in captured_cmd["cmd"] and "1" in captured_cmd["cmd"]
+    assert "-b:a" in captured_cmd["cmd"] and "24k" in captured_cmd["cmd"]
+    assert "+faststart" in captured_cmd["cmd"]
+    assert media_mod.resolve_media_path(res_comp["path"]).exists()
+    assert not media_mod.resolve_media_path(clip["path"]).exists()

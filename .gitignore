@@ -8,5 +8,9 @@ venv/
 .env
 frontend/node_modules/
 frontend/dist/
+journal/frontend/node_modules/
+journal/frontend/dist/
+journal/.venv/
+journal/data/
 *.tsbuildinfo
 .pytest_cache/

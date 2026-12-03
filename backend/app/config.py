@@ -35,8 +35,9 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "https://server.tail2d2f40.ts.net:8686/api/sync/google/callback"
 
-    # Companion Journal App (for 1-click switcher)
-    journal_url: str = "https://server.tail2d2f40.ts.net:5555"
+    # Companion Journal App (for 1-click switcher & internal reverse proxy)
+    journal_url: str = "/journal/"
+    journal_internal_url: str = "http://journal:8000"
 
 
 @lru_cache

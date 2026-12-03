@@ -520,3 +520,22 @@ def test_google_health_civil_steps_rollup_and_weight_grams():
     )
     assert daily["2026-12-02"]["steps"] == 9840
     assert daily["2026-12-02"]["weight_kg"] == 81.4
+
+
+def test_journal_proxy_routes(isolated_env, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("JOURNAL_INTERNAL_URL", "http://127.0.0.1:59999")
+    get_settings.cache_clear()
+    try:
+        client = TestClient(app)
+        redir = client.get("/journal", follow_redirects=False)
+        assert redir.status_code == 307
+        assert redir.headers.get("location") == "/journal/"
+
+        root_res = client.get("/journal/", follow_redirects=False)
+        assert root_res.status_code == 502
+        assert "Journal-Service" in root_res.json().get("detail", "")
+
+        health_res = client.get("/journal/health", follow_redirects=False)
+        assert health_res.status_code == 502
+    finally:
+        get_settings.cache_clear()
