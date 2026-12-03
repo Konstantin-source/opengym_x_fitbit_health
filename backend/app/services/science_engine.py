@@ -273,19 +273,54 @@ def compute_acwr_and_monotony(
     }
 
 
+def _parse_workout_end_ts(w: dict[str, Any]) -> datetime | None:
+    """Resolve workout completion timestamp from started_at + duration_min, or date fallback."""
+    d_str = str(w.get("date") or "")[:10]
+    raw_start = w.get("started_at")
+    dt: datetime | None = None
+    if raw_start:
+        try:
+            dt = datetime.fromisoformat(str(raw_start).strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            dt = None
+    if dt is None and d_str:
+        try:
+            dt = datetime.fromisoformat(f"{d_str}T18:00:00+00:00")
+        except Exception:
+            return None
+    if dt is not None:
+        dur = float(w.get("duration_min") or 0.0)
+        if dur > 0:
+            dt = dt + timedelta(minutes=dur)
+    return dt
+
+
 def compute_muscle_volume_and_recovery(
     workouts: list[dict[str, Any]],
     sets_rows: list[dict[str, Any]],
     readiness_score: int | None,
     sore_muscles: list[str] | None = None,
     ref_date: date | None = None,
+    now: datetime | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Compute weekly working sets vs MEV/MAV/MRV and recovery % per muscle group."""
-    today = ref_date or datetime.now(timezone.utc).date()
+    ref_now = now or (
+        datetime(ref_date.year, ref_date.month, ref_date.day, 12, 0, tzinfo=timezone.utc)
+        if ref_date
+        else datetime.now(timezone.utc)
+    )
+    today = ref_date or ref_now.date()
     workout_dates = {w["id"]: str(w["date"])[:10] for w in workouts}
+    workout_end_ts: dict[str, datetime] = {}
+    for w in workouts:
+        end_ts = _parse_workout_end_ts(w)
+        if end_ts is not None:
+            workout_end_ts[w["id"]] = end_ts
 
     weekly_sets: dict[str, int] = defaultdict(int)
-    last_trained: dict[str, tuple[date, int]] = {}
+    last_trained: dict[str, tuple[datetime, int]] = {}
 
     # Aggregate sets per workout & muscle
     per_workout_muscle: dict[tuple[str, str], int] = defaultdict(int)
@@ -306,17 +341,19 @@ def compute_muscle_volume_and_recovery(
 
         if (today - d).days <= 6:
             weekly_sets[mg] += 1
-        per_workout_muscle[(d_str, mg)] += 1
+        per_workout_muscle[(w_id, mg)] += 1
 
-    for (d_str, mg), cnt in per_workout_muscle.items():
-        d = date.fromisoformat(d_str)
-        if mg not in last_trained or d > last_trained[mg][0]:
-            last_trained[mg] = (d, cnt)
+    for (w_id, mg), cnt in per_workout_muscle.items():
+        end_ts = workout_end_ts.get(w_id)
+        if end_ts is None:
+            continue
+        if mg not in last_trained or end_ts > last_trained[mg][0]:
+            last_trained[mg] = (end_ts, cnt)
 
-    # Recovery speed modulated by Readiness Score
+    # Recovery speed modulated by Readiness Score (0.85x to 1.15x)
     recovery_mult = 1.0
     if readiness_score is not None:
-        recovery_mult = 0.8 + (readiness_score / 100.0) * 0.4  # 0.8x to 1.2x
+        recovery_mult = 0.85 + (readiness_score / 100.0) * 0.3
 
     sore_set = {m.lower() for m in (sore_muscles or [])}
 
@@ -347,12 +384,12 @@ def compute_muscle_volume_and_recovery(
         )
 
         if mg in last_trained:
-            last_d, last_sets = last_trained[mg]
-            days_ago = max(0, (today - last_d).days)
-            hours_ago = days_ago * 24.0 + 12.0
-            # Typical muscle recovery window scales with session sets (48h-84h)
-            needed_hours = 36.0 + min(last_sets, 12) * 3.5
-            pct = _clamp((hours_ago * recovery_mult / needed_hours) * 100.0, 15.0, 100.0)
+            last_ts, last_sets = last_trained[mg]
+            days_ago = max(0, (ref_now.date() - last_ts.date()).days)
+            hours_ago = max(0.0, (ref_now - last_ts).total_seconds() / 3600.0)
+            # Typical muscle recovery window scales with session sets (48h base + 4h per set up to 88h)
+            needed_hours = 48.0 + min(last_sets, 10) * 4.0
+            pct = _clamp((hours_ago * recovery_mult / needed_hours) * 100.0, 10.0, 100.0)
             if mg in sore_set:
                 pct = min(pct, 55.0)
             pct_int = int(round(pct))

@@ -19,6 +19,7 @@ from app.database import init_db
 from app.main import app
 from app.services.demo_seed import seed_demo_data
 from app.services.health_ingest import (
+    _build_step_windows,
     _parse_steps_rollup_buckets,
     ingest_health_payload,
     parse_google_health_datapoints,
@@ -33,6 +34,7 @@ from app.services.science_engine import (
     build_analytics_snapshot,
     build_daily_history,
     compute_illness_warning,
+    compute_muscle_volume_and_recovery,
     compute_sleep_debt,
     is_checkin_fresh,
 )
@@ -453,3 +455,47 @@ def test_daily_history_and_events(isolated_env):
         assert resp.status_code == 200
         body = resp.json()
         assert len(body["days"]) == 14
+
+
+def test_recovery_uses_real_hours():
+    workouts = [
+        {
+            "id": "w1",
+            "date": "2026-12-02",
+            "started_at": "2026-12-02T17:00:00+00:00",
+            "duration_min": 85.0,
+        }
+    ]
+    sets_rows = [
+        {"workout_id": "w1", "muscle_group": "chest", "is_warmup": 0},
+        {"workout_id": "w1", "muscle_group": "chest", "is_warmup": 0},
+    ]
+
+    _, rec_morning = compute_muscle_volume_and_recovery(
+        workouts,
+        sets_rows,
+        readiness_score=72,
+        now=datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc),
+    )
+    chest_morning = next(m for m in rec_morning if m["muscle"] == "chest")
+    assert chest_morning["recovery_pct"] < 50
+    assert chest_morning["state"] == "fatigued"
+
+    _, rec_later = compute_muscle_volume_and_recovery(
+        workouts,
+        sets_rows,
+        readiness_score=72,
+        now=datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc),
+    )
+    chest_later = next(m for m in rec_later if m["muscle"] == "chest")
+    assert chest_later["recovery_pct"] >= 85
+
+
+def test_build_step_windows():
+    end_dt = datetime(2026, 12, 3, 9, 0, 0, tzinfo=timezone.utc)
+    start_dt = end_dt - timedelta(days=5)
+    windows = _build_step_windows(start_dt, end_dt, chunk_days=2)
+    assert len(windows) == 3
+    assert windows[0] == ("2026-12-01T09:00:00Z", "2026-12-03T09:00:00Z")
+    assert windows[1] == ("2026-11-29T09:00:00Z", "2026-12-01T09:00:00Z")
+    assert windows[2] == ("2026-11-28T09:00:00Z", "2026-11-29T09:00:00Z")

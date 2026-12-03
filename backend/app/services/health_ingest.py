@@ -373,61 +373,6 @@ async def exchange_google_code(settings: Settings, code: str) -> dict[str, Any]:
     return {"status": "connected", "expires_at": expires_at}
 
 
-async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, Any]:
-    """Refresh token if needed and fetch recent daily rollups from Google Health API."""
-    with get_conn(settings.db_path) as conn:
-        row = conn.execute("SELECT * FROM oauth_tokens WHERE provider = 'google_health'").fetchone()
-
-    if not row or not row["refresh_token"]:
-        return {"status": "not_connected", "message": "Google Health Account ist noch nicht verbunden."}
-
-    access_token = row["access_token"]
-    refresh_token = row["refresh_token"]
-    expires_at = row["expires_at"]
-
-    needs_refresh = True
-    if access_token and expires_at:
-        try:
-            exp_dt = datetime.fromisoformat(expires_at)
-            if exp_dt > datetime.now(timezone.utc) + timedelta(minutes=2):
-                needs_refresh = False
-        except Exception:
-            pass
-
-    if needs_refresh:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                GOOGLE_TOKEN_URL,
-                data={
-                    "client_id": settings.google_client_id,
-                    "client_secret": settings.google_client_secret,
-                    "refresh_token": refresh_token,
-                    "grant_type": "refresh_token",
-                },
-            )
-            if resp.status_code in (400, 401):
-                with get_conn(settings.db_path) as conn:
-                    conn.execute("UPDATE oauth_tokens SET needs_reauth = 1 WHERE provider = 'google_health'")
-                return {
-                    "status": "needs_reauth",
-                    "message": "Google OAuth Token abgelaufen (7-Tage Testing-Limit). Bitte neu verbinden.",
-                }
-            resp.raise_for_status()
-            token_data = resp.json()
-            access_token = token_data["access_token"]
-            new_exp = (datetime.now(timezone.utc) + timedelta(seconds=int(token_data.get("expires_in", 3600)))).isoformat()
-            with get_conn(settings.db_path) as conn:
-                conn.execute(
-                    "UPDATE oauth_tokens SET access_token = ?, expires_at = ?, needs_reauth = 0 WHERE provider = 'google_health'",
-                    (access_token, new_exp),
-                )
-
-    # Query Google Health API v4 dataPoints / daily rollups (gracefully handle endpoint differences)
-    end_dt = datetime.now(timezone.utc)
-    start_dt = end_dt - timedelta(days=days)
-    headers = {"Authorization": f"Bearer {access_token}"}
-    daily: dict[str, dict[str, Any]] = defaultdict(dict)
-
 def _extract_google_dp_date(dp: dict[str, Any]) -> str | None:
     """Extract YYYY-MM-DD from Google Health v4 DataPoint interval or civilDate."""
     interval = dp.get("interval") or {}
@@ -621,6 +566,27 @@ def _parse_steps_rollup_buckets(buckets: list[Any]) -> list[dict[str, Any]]:
     return normalized_pts
 
 
+def _build_step_windows(
+    start_dt: datetime,
+    end_dt: datetime,
+    chunk_days: int = 2,
+) -> list[tuple[str, str]]:
+    """Build contiguous newest-first UTC ISO (start, end) windows for chunked step fetches."""
+    windows: list[tuple[str, str]] = []
+    cur_end = end_dt
+    delta = timedelta(days=chunk_days)
+    while cur_end > start_dt:
+        cur_start = max(start_dt, cur_end - delta)
+        windows.append(
+            (
+                cur_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                cur_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+        )
+        cur_end = cur_start
+    return windows
+
+
 async def _fetch_google_metric(
     client: httpx.AsyncClient,
     headers: dict[str, str],
@@ -628,6 +594,7 @@ async def _fetch_google_metric(
     data_type: str,
     filters_to_try: list[str],
     roll_up_body: dict[str, Any] | None = None,
+    allow_unfiltered: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Fetch paginated Google Health API v4 dataPoints with fallback filters & diagnostics."""
     diag: dict[str, Any] = {
@@ -665,8 +632,9 @@ async def _fetch_google_metric(
         f"https://health.googleapis.com/v4/users/me/dataTypes/{data_type}/dataPoints",
     ]
 
+    filter_candidates = [*filters_to_try, ""] if allow_unfiltered else list(filters_to_try)
     for url in urls_to_try:
-        for f_expr in [*filters_to_try, ""]:
+        for f_expr in filter_candidates:
             collected: list[dict[str, Any]] = []
             page_token: str | None = None
             failed_status: int | None = None
@@ -715,6 +683,85 @@ async def _fetch_google_metric(
                 break
 
     return [], diag
+
+
+async def _fetch_steps_chunked(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    start_dt: datetime,
+    end_dt: datetime,
+    roll_up_body: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Try dailyRollUp first; fall back to newest-first 2-day chunks so minute records never truncate recent days."""
+    diag: dict[str, Any] = {
+        "data_type": "steps",
+        "status_code": None,
+        "endpoint_used": None,
+        "items_received": 0,
+        "sample_keys": [],
+        "error": None,
+    }
+
+    rollup_url = "https://health.googleapis.com/v4/users/me/dataTypes/steps/dataPoints:dailyRollUp"
+    try:
+        rr = await client.post(rollup_url, headers=headers, json=roll_up_body)
+        diag["rollup_status"] = rr.status_code
+        if rr.status_code == 401:
+            diag["status_code"] = 401
+            diag["error"] = "401 Unauthorized"
+            return [], diag
+        if rr.status_code == 200:
+            rdata = rr.json()
+            buckets = rdata.get("rollupDataPoints") or rdata.get("dataPoints") or []
+            normalized_pts = _parse_steps_rollup_buckets(buckets)
+            if normalized_pts:
+                diag["status_code"] = 200
+                diag["endpoint_used"] = "dailyRollUp"
+                diag["items_received"] = len(normalized_pts)
+                diag["sample_keys"] = sorted(normalized_pts[0].keys())
+                return normalized_pts, diag
+        else:
+            diag["rollup_error"] = rr.text[:220]
+    except Exception as exc:
+        diag["rollup_error"] = str(exc)
+
+    windows = _build_step_windows(start_dt, end_dt, chunk_days=2)
+    collected: list[dict[str, Any]] = []
+    chunks_ok = 0
+    for w_start_iso, w_end_iso in windows:
+        w_filters = [
+            f'steps.interval.start_time >= "{w_start_iso}" AND steps.interval.start_time < "{w_end_iso}"',
+            f'interval.start_time >= "{w_start_iso}" AND interval.start_time < "{w_end_iso}"',
+        ]
+        pts, c_diag = await _fetch_google_metric(
+            client,
+            headers,
+            "steps",
+            "steps",
+            w_filters,
+            roll_up_body=None,
+            allow_unfiltered=False,
+        )
+        if c_diag.get("status_code") == 401:
+            diag["status_code"] = 401
+            diag["error"] = "401 Unauthorized"
+            return collected, diag
+        if c_diag.get("status_code") == 200:
+            chunks_ok += 1
+            if not diag["sample_keys"] and c_diag.get("sample_keys"):
+                diag["sample_keys"] = c_diag["sample_keys"]
+            if c_diag.get("sample_value_keys") and "sample_value_keys" not in diag:
+                diag["sample_value_keys"] = c_diag["sample_value_keys"]
+        elif c_diag.get("error") and not diag["error"]:
+            diag["error"] = c_diag["error"]
+        collected.extend(pts)
+
+    diag["endpoint_used"] = "reconcile_chunked"
+    diag["chunks"] = len(windows)
+    diag["chunks_ok"] = chunks_ok
+    diag["items_received"] = len(collected)
+    diag["status_code"] = 200 if chunks_ok > 0 else None
+    return collected, diag
 
 
 async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, Any]:
@@ -768,8 +815,9 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
 
     end_dt = datetime.now(timezone.utc)
     start_dt = end_dt - timedelta(days=days)
-    # Google Health steps dailyRollUp enforces max 90 days per request
-    steps_start_dt = end_dt - timedelta(days=min(days, 85))
+    # Google Health steps dailyRollUp enforces max 90 days; chunked fallback uses <=60 days
+    steps_days = min(days, 60)
+    steps_start_dt = end_dt - timedelta(days=steps_days)
     end_excl = end_dt + timedelta(days=1)
 
     start_iso = start_dt.strftime("%Y-%m-%dT00:00:00Z")
@@ -786,17 +834,14 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
             "end": {"date": {"year": end_excl.year, "month": end_excl.month, "day": end_excl.day}},
         },
         "windowSizeDays": 1,
-        "pageSize": min(90, max(min(days, 85) + 1, 30)),
+        "pageSize": min(90, max(steps_days + 1, 30)),
     }
 
     metric_specs = [
         (
             "steps",
             "steps",
-            [
-                f'steps.interval.start_time >= "{start_iso}" AND steps.interval.start_time <= "{end_iso}"',
-                f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"',
-            ],
+            [],
             steps_rollup_body,
         ),
         (
@@ -853,9 +898,14 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
     async with httpx.AsyncClient(timeout=25.0) as client:
         for metric_kind, data_type, filters_to_try, rollup_body in metric_specs:
             try:
-                pts, diag = await _fetch_google_metric(
-                    client, headers, metric_kind, data_type, filters_to_try, rollup_body
-                )
+                if metric_kind == "steps":
+                    pts, diag = await _fetch_steps_chunked(
+                        client, headers, steps_start_dt, end_dt, rollup_body or {}
+                    )
+                else:
+                    pts, diag = await _fetch_google_metric(
+                        client, headers, metric_kind, data_type, filters_to_try, rollup_body
+                    )
                 diagnostics[data_type] = diag
                 if diag.get("status_code") == 401:
                     with get_conn(settings.db_path) as conn:
