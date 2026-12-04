@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     PRO_INPUT_EUR_PER_1M: float = 1.25
     PRO_OUTPUT_EUR_PER_1M: float = 10.00
 
+    # Optional Google Cloud BigQuery Billing Export + auto-aggregating monthly credits
+    BIGQUERY_BILLING_TABLE: Optional[str] = None
+    GCP_SERVICE_ACCOUNT_JSON: Optional[str] = None
+    GCP_STARTING_CREDIT_EUR: float = 0.0
+    GCP_MONTHLY_CREDIT_EUR: float = 8.99
+    GCP_CREDIT_START_MONTH: Optional[str] = None  # YYYY-MM, e.g. 2026-12
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property

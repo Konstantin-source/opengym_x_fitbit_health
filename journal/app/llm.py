@@ -4,6 +4,7 @@ from typing import Any, Optional, Type, TypeVar
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
+from app.billing_bq import get_bigquery_billing_summary
 from app.config import settings
 from app.models.schemas import AiUsageEntity
 
@@ -54,6 +55,10 @@ def get_monthly_usage(session: Session, month_key: Optional[str] = None) -> dict
         bucket["audio_seconds"] = round(bucket["audio_seconds"] + r.audio_seconds, 1)
         bucket["cost_eur"] = round(bucket["cost_eur"] + r.cost_eur, 4)
 
+    billing = get_bigquery_billing_summary(m_key, local_total_eur=total_eur)
+    if billing.get("source") == "bigquery":
+        total_eur = round(float(billing.get("month_gross_eur") or 0.0), 4)
+
     cap = settings.MONTHLY_BUDGET_CAP_EUR
     warn = min(settings.MONTHLY_BUDGET_WARN_EUR, round(cap * 0.7, 2))
     reserve = min(settings.MONTHLY_BUDGET_RESERVE_EUR, round(cap * 0.9, 2))
@@ -74,6 +79,7 @@ def get_monthly_usage(session: Session, month_key: Optional[str] = None) -> dict
         "status": status,
         "calls_count": len(rows),
         "by_purpose": by_purpose,
+        "billing": billing,
     }
 
 

@@ -189,7 +189,7 @@ onUnmounted(() => {
           to="/review"
           class="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-mono border transition tabular-nums shrink-0"
           :class="usage.status === 'blocked' ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : usage.status === 'warning' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-gray-900/90 border-gray-800 text-gray-400 hover:text-white'"
-          title="Monatliche KI-Kosten"
+          :title="usage.billing ? `Guthaben frei: ${usage.billing.available_credit_eur.toFixed(2)} € (${usage.billing.source === 'bigquery' ? 'BigQuery' : 'Schätzung'})` : 'Monatliche KI-Kosten'"
         >
           <span>{{ usage.total_eur.toFixed(2) }}€ / {{ usage.cap_eur.toFixed(0) }}€</span>
         </router-link>
@@ -325,10 +325,13 @@ onUnmounted(() => {
       <router-link
         v-if="usage"
         to="/review"
-        class="block p-3 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-1.5"
+        class="block p-3 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2"
       >
         <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-300 font-medium">Monatliche KI-Ausgaben</span>
+          <span class="text-slate-300 font-medium">
+            Monatliche KI-Ausgaben
+            <span class="text-[10px] text-slate-500 ml-1">({{ usage.billing?.source === 'bigquery' ? 'BigQuery' : 'Schätzung' }})</span>
+          </span>
           <span class="font-mono font-semibold text-white tabular-nums">
             {{ usage.total_eur.toFixed(2) }} € / {{ usage.cap_eur.toFixed(2) }} €
           </span>
@@ -339,6 +342,12 @@ onUnmounted(() => {
             :class="usage.status === 'blocked' ? 'bg-rose-500' : usage.status === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'"
             :style="{ width: `${Math.min(100, (usage.total_eur / Math.max(0.01, usage.cap_eur)) * 100)}%` }"
           ></div>
+        </div>
+        <div v-if="usage.billing" class="flex items-center justify-between text-[11px] pt-0.5">
+          <span class="text-slate-400">Verfügbares Guthaben</span>
+          <span class="font-mono font-bold text-emerald-300 tabular-nums">
+            {{ usage.billing.available_credit_eur.toFixed(2) }} €
+          </span>
         </div>
       </router-link>
     </div>

@@ -439,8 +439,13 @@ onMounted(() => {
       <div v-if="usage" class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-6 space-y-4">
         <div class="flex items-center justify-between">
           <div>
-            <h2 class="text-base font-extrabold text-white">💶 KI-Kosten ({{ usage.month }})</h2>
-            <p class="text-xs text-gray-400">Monats-Cap: {{ usage.cap_eur.toFixed(2) }} €</p>
+            <h2 class="text-base font-extrabold text-white">💶 KI-Kosten &amp; Guthaben ({{ usage.month }})</h2>
+            <p class="text-xs text-gray-400">
+              Monats-Cap: {{ usage.cap_eur.toFixed(2) }} € · Quelle:
+              <span class="font-semibold" :class="usage.billing?.source === 'bigquery' ? 'text-emerald-300' : 'text-slate-300'">
+                {{ usage.billing?.source === 'bigquery' ? 'BigQuery Live' : 'Lokale Schätzung' }}
+              </span>
+            </p>
           </div>
           <span class="text-lg font-mono font-extrabold text-sky-400 tabular-nums">{{ usage.total_eur.toFixed(4) }} €</span>
         </div>
@@ -452,6 +457,24 @@ onMounted(() => {
             :style="{ width: `${Math.min(100, (usage.total_eur / usage.cap_eur) * 100)}%` }"
           ></div>
         </div>
+
+        <div v-if="usage.billing" class="grid grid-cols-3 gap-2 text-xs">
+          <div class="p-3 rounded-xl bg-gray-950 border border-gray-800">
+            <span class="text-gray-400 block">Verfügbares Guthaben</span>
+            <b class="text-emerald-300 text-sm font-mono tabular-nums">{{ usage.billing.available_credit_eur.toFixed(2) }} €</b>
+          </div>
+          <div class="p-3 rounded-xl bg-gray-950 border border-gray-800">
+            <span class="text-gray-400 block">Guthaben gesamt</span>
+            <b class="text-white text-sm font-mono tabular-nums">{{ usage.billing.total_credits_granted_eur.toFixed(2) }} €</b>
+          </div>
+          <div class="p-3 rounded-xl bg-gray-950 border border-gray-800">
+            <span class="text-gray-400 block">Bisher genutzt</span>
+            <b class="text-amber-300 text-sm font-mono tabular-nums">{{ usage.billing.total_credits_used_eur.toFixed(2) }} €</b>
+          </div>
+        </div>
+        <p v-if="usage.billing?.error" class="text-[11px] text-amber-300/90">
+          ℹ️ {{ usage.billing.error }}
+        </p>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
           <div v-for="(val, key) in usage.by_purpose" :key="key" class="p-3 rounded-xl bg-gray-950 border border-gray-800">

@@ -71,6 +71,11 @@ services:
       OPENGYM_UID: ${OPENGYM_UID:-}
       BASE_PATH: /journal
       PULSEGYM_URL: /
+      BIGQUERY_BILLING_TABLE: ${BIGQUERY_BILLING_TABLE:-}
+      GCP_SERVICE_ACCOUNT_JSON: ${GCP_SERVICE_ACCOUNT_JSON:-/data/gcp-billing-sa.json}
+      GCP_STARTING_CREDIT_EUR: ${GCP_STARTING_CREDIT_EUR:-0.0}
+      GCP_MONTHLY_CREDIT_EUR: ${GCP_MONTHLY_CREDIT_EUR:-8.99}
+      GCP_CREDIT_START_MONTH: ${GCP_CREDIT_START_MONTH:-}
     volumes:
       - /opt/journal/data:/data
       - /opt/openGym/data:/opengym-data:ro
