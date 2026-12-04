@@ -115,40 +115,45 @@ export const App: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 md:pl-64 flex flex-col min-h-screen pb-24 md:pb-8">
         {/* Top Mobile/Desktop Bar */}
-        <header className="sticky top-0 z-20 backdrop-blur-md bg-[#090d16]/85 border-b border-slate-800/70 px-4 py-3 flex items-center justify-between">
+        <header className="sticky top-0 z-20 backdrop-blur-xl bg-[#090d16]/85 border-b border-slate-800/70 px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 md:hidden">
             <PulseGymLogo size={32} />
-            <span className="font-bold text-white tracking-tight">PulseGym</span>
+            <span className="text-base font-extrabold text-white tracking-tight">PulseGym</span>
           </div>
           <div className="hidden md:block text-sm font-medium text-slate-300">
             {navItems.find((n) => n.key === tab)?.label}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <a
               href={journalUrl}
-              className="md:hidden inline-flex items-center gap-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-1 min-h-[34px] text-xs font-semibold text-cyan-300 hover:text-white transition"
+              className="md:hidden inline-flex items-center gap-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 min-h-[36px] text-[11px] font-semibold text-emerald-300 hover:text-white transition"
               title="Zu PulseJournal wechseln"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Journal</span>
+              <span>PulseJournal</span>
             </a>
             {data?.readiness.score !== null && data?.readiness.score !== undefined && (
-              <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums">
+              <span className="hidden md:inline-flex rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums">
                 Readiness {data.readiness.score}
               </span>
             )}
             <button
               onClick={() => loadData(days)}
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
+              className="hidden md:inline-flex p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white cursor-pointer"
               title="Aktualisieren"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               onClick={() => setTab("settings")}
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white md:hidden cursor-pointer"
-              title="Einstellungen"
+              className={`md:hidden p-2 rounded-xl border min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer transition ${
+                tab === "settings"
+                  ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                  : "bg-slate-900/90 border-slate-800 text-slate-300 hover:text-white"
+              }`}
+              title="Sync & Einstellungen"
+              aria-label="Sync & Einstellungen"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -197,58 +202,57 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation with Central Voice FAB */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0c1220]/95 backdrop-blur-lg border-t border-slate-800/80 safe-pb px-2 pt-1.5">
-        <div className="grid grid-cols-5 items-end max-w-md mx-auto">
+      {/* Floating Glass Mobile Bottom Dock (matched to PulseJournal) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 safe-pb px-2.5 pt-1 pointer-events-none">
+        <div className="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 bg-[#0c1220]/95 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.55)]">
           <button
             onClick={() => setTab("today")}
-            className={`flex flex-col items-center py-1.5 text-[11px] cursor-pointer ${
-              tab === "today" ? "text-emerald-400 font-semibold" : "text-slate-400"
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+              tab === "today" ? "text-emerald-300 bg-emerald-500/12" : "text-slate-400"
             }`}
           >
-            <Home className="w-5 h-5 mb-0.5" />
-            Heute
+            <Home className="w-5 h-5" />
+            <span>Heute</span>
           </button>
 
           <button
             onClick={() => setTab("training")}
-            className={`flex flex-col items-center py-1.5 text-[11px] cursor-pointer ${
-              tab === "training" ? "text-emerald-400 font-semibold" : "text-slate-400"
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+              tab === "training" ? "text-emerald-300 bg-emerald-500/12" : "text-slate-400"
             }`}
           >
-            <Dumbbell className="w-5 h-5 mb-0.5" />
-            Training
+            <Dumbbell className="w-5 h-5" />
+            <span>Training</span>
           </button>
 
-          <div className="flex flex-col items-center -mt-6">
-            <button
-              onClick={handleQuickVoice}
-              aria-label="Voice Check-in"
-              className="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 flex items-center justify-center shadow-lg shadow-emerald-500/35 ring-4 ring-[#090d16] active:scale-95 transition cursor-pointer"
-            >
+          <button
+            onClick={handleQuickVoice}
+            aria-label="Voice Check-in"
+            className="flex items-center justify-center -mt-6 cursor-pointer"
+          >
+            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 flex items-center justify-center shadow-[0_0_24px_rgba(16,185,129,0.45)] ring-4 ring-[#090d16] active:scale-90 transition">
               <Mic className="w-6 h-6" />
-            </button>
-            <span className="text-[10px] text-emerald-300 font-medium mt-1">Voice</span>
-          </div>
+            </div>
+          </button>
 
           <button
             onClick={() => setTab("health")}
-            className={`flex flex-col items-center py-1.5 text-[11px] cursor-pointer ${
-              tab === "health" ? "text-emerald-400 font-semibold" : "text-slate-400"
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+              tab === "health" ? "text-emerald-300 bg-emerald-500/12" : "text-slate-400"
             }`}
           >
-            <HeartPulse className="w-5 h-5 mb-0.5" />
-            Health
+            <HeartPulse className="w-5 h-5" />
+            <span>Health</span>
           </button>
 
           <button
             onClick={() => setTab("coach")}
-            className={`flex flex-col items-center py-1.5 text-[11px] cursor-pointer ${
-              tab === "coach" ? "text-emerald-400 font-semibold" : "text-slate-400"
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
+              tab === "coach" ? "text-emerald-300 bg-emerald-500/12" : "text-slate-400"
             }`}
           >
-            <Sparkles className="w-5 h-5 mb-0.5" />
-            Coach
+            <Sparkles className="w-5 h-5" />
+            <span>Coach</span>
           </button>
         </div>
       </nav>
