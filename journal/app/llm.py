@@ -148,7 +148,8 @@ def _record_usage(
 def make_audio_part(audio_bytes: bytes, mime_type: str):
     if types is None:
         raise RuntimeError("google-genai types not available")
-    return types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+    clean_mime = (mime_type or "audio/webm").split(";")[0].strip().lower() or "audio/webm"
+    return types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime)
 
 
 def generate_structured(

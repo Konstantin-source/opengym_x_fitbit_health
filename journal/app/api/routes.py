@@ -385,6 +385,7 @@ async def post_capture_entry(
                 prev_draft = _build_draft_from_entry(existing, session)
             else:
                 prev_draft = CaptureResult.model_validate_json(existing.draft_payload_json)
+            open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
             result = merge_addendum(
                 entry_date=entry_date,
                 existing_draft=prev_draft,
@@ -398,6 +399,8 @@ async def post_capture_entry(
                 done_tasks=done_tasks,
                 workouts=workouts,
                 bodyweight=bodyweight,
+                open_tasks=open_tasks,
+                kanban_labels=kanban_labels,
             )
         else:
             open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
@@ -771,6 +774,15 @@ def _merge_unreviewed_suggestions(prev_draft_json: str, result: CaptureResult) -
 
     result.win_candidates = merged_wins
     result.new_goal_suggestions = merged_goals
+
+    merged_kanban = list(result.kanban_actions or [])
+    seen_kanban = {(k.action, k.card_id, k.title.strip().lower()) for k in merged_kanban}
+    for k in (prev.kanban_actions or []):
+        k_key = (k.action, k.card_id, k.title.strip().lower())
+        if k_key not in seen_kanban and len(merged_kanban) < 6:
+            merged_kanban.append(k)
+            seen_kanban.add(k_key)
+    result.kanban_actions = merged_kanban
     return result
 
 
@@ -845,6 +857,7 @@ def process_audio_job(job_id: int, bind: Any = None) -> None:
 
                 if use_addendum and existing is not None:
                     prev_draft = _build_draft_from_entry(existing, session)
+                    open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
                     result = merge_addendum(
                         entry_date=entry_date,
                         existing_draft=prev_draft,
@@ -857,6 +870,8 @@ def process_audio_job(job_id: int, bind: Any = None) -> None:
                         done_tasks=done_tasks,
                         workouts=workouts,
                         bodyweight=bodyweight,
+                        open_tasks=open_tasks,
+                        kanban_labels=kanban_labels,
                     )
                     if prev_unreviewed_json:
                         result = _merge_unreviewed_suggestions(prev_unreviewed_json, result)

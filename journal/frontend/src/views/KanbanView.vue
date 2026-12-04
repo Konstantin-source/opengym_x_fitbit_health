@@ -46,14 +46,15 @@ const assistantError = ref('')
 const assistantWarning = ref('')
 const proposedResult = ref(null)
 
-async function runTodoAssistant({ text = null, blob = null, duration = 0 }) {
+async function runTodoAssistant({ text = null, blob = null, duration = 0, mime = 'audio/webm' }) {
   isAnalyzing.value = true
   assistantError.value = ''
   assistantWarning.value = ''
   try {
     const fd = new FormData()
     if (blob) {
-      fd.append('audio_file', blob, 'todos_cmd.webm')
+      const ext = mime && mime.includes('mp4') ? 'm4a' : 'webm'
+      fd.append('audio_file', blob, `todos_cmd.${ext}`)
       fd.append('audio_seconds', String(duration || 0))
     }
     if (text) {
@@ -625,7 +626,10 @@ onMounted(fetchBoard)
           <p class="text-xs font-bold text-violet-200">{{ proposedResult.summary }}</p>
           <p v-if="proposedResult.transcript" class="text-[11px] text-gray-400 italic">„{{ proposedResult.transcript }}“</p>
         </div>
-        <div class="space-y-2">
+        <div v-if="!proposedResult.actions.length" class="p-3 rounded-xl bg-gray-900/70 border border-gray-800 text-xs text-gray-400">
+          Keine eindeutige Todo-Aktion erkannt. Sag z. B. „Neues Todo: …“ oder „… ist erledigt“.
+        </div>
+        <div v-else class="space-y-2">
           <div
             v-for="(act, idx) in proposedResult.actions"
             :key="idx"
@@ -659,7 +663,7 @@ onMounted(fetchBoard)
           <button
             type="button"
             @click="applyProposedTodos"
-            :disabled="isApplying"
+            :disabled="isApplying || !proposedResult.actions.some((a) => a.selected)"
             class="px-4 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold min-h-[36px] disabled:opacity-50"
           >
             {{ isApplying ? 'Speichere…' : '✓ Übernehmen' }}

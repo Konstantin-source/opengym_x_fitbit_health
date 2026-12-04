@@ -179,6 +179,10 @@ const pendingNewGoalCount = computed(() =>
   existingEntry.value?.pending_draft?.new_goal_suggestions?.length || 0
 )
 
+const pendingKanbanCount = computed(() =>
+  existingEntry.value?.pending_draft?.kanban_actions?.length || 0
+)
+
 const pendingFollowupCount = computed(() =>
   existingEntry.value?.pending_draft?.followup_questions?.length || 0
 )
@@ -886,6 +890,9 @@ onUnmounted(() => {
         </span>
         <span v-if="pendingNewGoalCount" class="px-2.5 py-1 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-indigo-200 font-semibold">
           🎯 {{ pendingNewGoalCount }} neues Ziel
+        </span>
+        <span v-if="pendingKanbanCount" class="px-2.5 py-1 rounded-xl bg-violet-500/15 border border-violet-400/35 text-violet-200 font-semibold">
+          🗂️ {{ pendingKanbanCount }} Todo-Update{{ pendingKanbanCount === 1 ? '' : 's' }}
         </span>
         <span v-if="pendingFollowupCount" class="px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-200 font-semibold">
           💬 {{ pendingFollowupCount }} Rückfrage{{ pendingFollowupCount === 1 ? '' : 'n' }}

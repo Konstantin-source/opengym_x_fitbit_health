@@ -556,6 +556,8 @@ def merge_addendum(
     done_tasks: Optional[list[dict]] = None,
     workouts: Optional[list[dict]] = None,
     bodyweight: Optional[dict] = None,
+    open_tasks: Optional[list[dict]] = None,
+    kanban_labels: Optional[list[dict]] = None,
 ) -> CaptureResult:
     """
     Merges a later addendum on the same day into an existing entry without overwriting it.
@@ -570,14 +572,22 @@ def merge_addendum(
         return updated
 
     ctx = _build_context_block(
-        entry_date, goals, people, [], done_tasks=done_tasks, workouts=workouts, bodyweight=bodyweight
+        entry_date,
+        goals,
+        people,
+        [],
+        done_tasks=done_tasks,
+        workouts=workouts,
+        bodyweight=bodyweight,
+        open_tasks=open_tasks,
+        kanban_labels=kanban_labels,
     )
     base_prompt = (
         f"{ctx}\n"
         f"Bestehender Tageseintrag:\n{existing_draft.model_dump_json(indent=2)}\n\n"
         "Der Nutzer fügt am selben Tag einen NACHTRAG hinzu. "
         "Kombiniere den bestehenden Eintrag und den Nachtrag zu einer runden `prose`, hänge den Nachtrag an `transcript` an "
-        "und aktualisiere `title`, `mood`, `energy`, `goal_logs`, `people`, `person_connections` (nur explizite Verbindungen zwischen Personen!) und `win_candidates`, ohne Bisheriges zu verlieren."
+        "und aktualisiere `title`, `mood`, `energy`, `goal_logs`, `people`, `person_connections` (nur explizite Verbindungen zwischen Personen!), `win_candidates` und `kanban_actions` (neue Todos / Status-Updates), ohne Bisheriges zu verlieren."
     )
 
     if audio_bytes:
