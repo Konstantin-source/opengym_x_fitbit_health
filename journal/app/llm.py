@@ -55,8 +55,8 @@ def get_monthly_usage(session: Session, month_key: Optional[str] = None) -> dict
         bucket["cost_eur"] = round(bucket["cost_eur"] + r.cost_eur, 4)
 
     cap = settings.MONTHLY_BUDGET_CAP_EUR
-    warn = settings.MONTHLY_BUDGET_WARN_EUR
-    reserve = settings.MONTHLY_BUDGET_RESERVE_EUR
+    warn = min(settings.MONTHLY_BUDGET_WARN_EUR, round(cap * 0.7, 2))
+    reserve = min(settings.MONTHLY_BUDGET_RESERVE_EUR, round(cap * 0.9, 2))
     status = "ok"
     if total_eur >= cap:
         status = "blocked"
@@ -86,18 +86,27 @@ def check_budget(session: Optional[Session], purpose: str) -> None:
         raise BudgetExceededError(
             f"Monatsbudget von {settings.MONTHLY_BUDGET_CAP_EUR:.2f} € erreicht ({total:.2f} € verbraucht)."
         )
-    if total >= settings.MONTHLY_BUDGET_RESERVE_EUR and purpose not in ("capture", "followup", "goal_manage", "win_manage", "kanban_manage"):
+    if total >= usage["reserve_eur"] and purpose not in ("capture", "followup", "goal_manage", "win_manage", "kanban_manage"):
         raise BudgetExceededError(
             f"Budget-Reserve erreicht ({total:.2f} € / {settings.MONTHLY_BUDGET_CAP_EUR:.2f} €): "
             "Nur noch Tageseinträge, Ziele, Wins & Rückfragen erlaubt."
         )
 
 
-def estimate_cost_eur(model: str, input_tokens: int, output_tokens: int) -> float:
+def estimate_cost_eur(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    has_audio: bool = False,
+) -> float:
     m_lower = (model or "").lower()
     is_flash = "flash" in m_lower or "lite" in m_lower
-    in_rate = settings.FLASH_INPUT_EUR_PER_1M if is_flash else settings.PRO_INPUT_EUR_PER_1M
-    out_rate = settings.FLASH_OUTPUT_EUR_PER_1M if is_flash else settings.PRO_OUTPUT_EUR_PER_1M
+    if is_flash:
+        in_rate = settings.FLASH_AUDIO_INPUT_EUR_PER_1M if has_audio else settings.FLASH_INPUT_EUR_PER_1M
+        out_rate = settings.FLASH_OUTPUT_EUR_PER_1M
+    else:
+        in_rate = settings.PRO_INPUT_EUR_PER_1M
+        out_rate = settings.PRO_OUTPUT_EUR_PER_1M
     cost = (input_tokens / 1_000_000.0) * in_rate + (output_tokens / 1_000_000.0) * out_rate
     return round(cost, 6)
 
@@ -113,8 +122,10 @@ def _record_usage(
         return
     meta = getattr(response, "usage_metadata", None)
     in_tok = int(getattr(meta, "prompt_token_count", 0) or 0) if meta else 0
-    out_tok = int(getattr(meta, "candidates_token_count", 0) or 0) if meta else 0
-    cost = estimate_cost_eur(model, in_tok, out_tok)
+    cand_tok = int(getattr(meta, "candidates_token_count", 0) or 0) if meta else 0
+    thoughts_tok = int(getattr(meta, "thoughts_token_count", 0) or 0) if meta else 0
+    out_tok = cand_tok + thoughts_tok
+    cost = estimate_cost_eur(model, in_tok, out_tok, has_audio=audio_seconds > 0)
     entry = AiUsageEntity(
         month_key=_current_month_key(),
         purpose=purpose,

@@ -35,10 +35,11 @@ class Settings(BaseSettings):
     MONTHLY_BUDGET_WARN_EUR: float = 7.0
     MONTHLY_BUDGET_RESERVE_EUR: float = 9.0  # Above 9 EUR only capture/followup allowed
 
-    FLASH_INPUT_EUR_PER_1M: float = 0.15
-    FLASH_OUTPUT_EUR_PER_1M: float = 0.60
+    FLASH_INPUT_EUR_PER_1M: float = 0.30
+    FLASH_AUDIO_INPUT_EUR_PER_1M: float = 1.00
+    FLASH_OUTPUT_EUR_PER_1M: float = 2.50
     PRO_INPUT_EUR_PER_1M: float = 1.25
-    PRO_OUTPUT_EUR_PER_1M: float = 5.00
+    PRO_OUTPUT_EUR_PER_1M: float = 10.00
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
