@@ -29,20 +29,35 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
     sleep_hours: d.sleep_minutes ? Number((d.sleep_minutes / 60).toFixed(2)) : null,
   }));
 
-  const bodyPoints = series.filter(
-    (d) => d.weight_kg !== null || (d.body_fat_pct !== null && d.body_fat_pct !== undefined)
-  );
+  const bodyComp = data.body_composition;
+  const bodyPoints =
+    bodyComp?.series && bodyComp.series.length > 0
+      ? bodyComp.series
+      : series
+          .filter((d) => d.weight_kg !== null || (d.body_fat_pct !== null && d.body_fat_pct !== undefined))
+          .map((d) => ({
+            date: d.date,
+            shortDate: d.shortDate,
+            weight_kg: d.weight_kg,
+            trend_weight_kg: d.weight_kg,
+            body_fat_pct: d.body_fat_pct ?? null,
+            lbm_kg: null,
+          }));
   const weightPoints = bodyPoints.filter((d): d is typeof d & { weight_kg: number } => d.weight_kg !== null);
   const bodyFatPoints = bodyPoints.filter(
     (d): d is typeof d & { body_fat_pct: number } => d.body_fat_pct !== null && d.body_fat_pct !== undefined
   );
-  const latestWeight = weightPoints.length ? weightPoints[weightPoints.length - 1].weight_kg : null;
-  const weightDelta =
-    weightPoints.length >= 2
-      ? Number((weightPoints[weightPoints.length - 1].weight_kg - weightPoints[0].weight_kg).toFixed(1))
-      : null;
-  const latestBodyFat = bodyFatPoints.length ? bodyFatPoints[bodyFatPoints.length - 1].body_fat_pct : null;
+  const latestWeight = bodyComp?.latest_weight_kg ?? (weightPoints.length ? weightPoints[weightPoints.length - 1].weight_kg : null);
+  const latestBodyFat = bodyComp?.latest_body_fat_pct ?? (bodyFatPoints.length ? bodyFatPoints[bodyFatPoints.length - 1].body_fat_pct : null);
   const hasBodyFat = bodyFatPoints.length > 0;
+  const phaseBadge =
+    bodyComp?.phase === "lean_bulk" || bodyComp?.phase === "maintenance"
+      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      : bodyComp?.phase === "cut"
+      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+      : bodyComp?.phase === "fast_bulk" || bodyComp?.phase === "fast_cut"
+      ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+      : "bg-slate-800 text-slate-300 border-slate-700";
 
   const sleepDebt = data.sleep_debt;
   const illness = data.illness_warning;
@@ -248,32 +263,58 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
 
       {/* Body Weight & Body Fat (Insmart Scale / Fitbit / OpenGym) */}
       <div className="glass-card rounded-2xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <h3 className="text-base font-semibold text-white flex items-center gap-2">
               <Scale className="w-4 h-4 text-cyan-400" />
-              Körpergewicht & Körperfett
+              Körpergewicht, Trend &amp; Fettfreie Masse
+              <MetricInfo metric="body_comp" />
             </h3>
-            <p className="text-xs text-slate-400">Insmart Waage · Fitbit · OpenGym</p>
+            <p className="text-xs text-slate-400">
+              {bodyComp?.advice || "Insmart Waage · Fitbit · OpenGym"}
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {latestWeight !== null && (
-              <span className="rounded-xl bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-1 text-xs font-semibold text-cyan-200 tabular-nums">
-                {latestWeight.toFixed(1).replace(".", ",")} kg
-              </span>
-            )}
-            {weightDelta !== null && (
-              <span className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-1 text-xs text-slate-300 tabular-nums">
-                {weightDelta > 0 ? `+${weightDelta.toFixed(1).replace(".", ",")}` : weightDelta.toFixed(1).replace(".", ",")} kg ({days}T)
-              </span>
-            )}
-            {latestBodyFat !== null && (
-              <span className="rounded-xl bg-purple-500/15 border border-purple-500/30 px-2.5 py-1 text-xs font-semibold text-purple-200 tabular-nums">
-                {latestBodyFat.toFixed(1).replace(".", ",")} % KFA
-              </span>
-            )}
+          {bodyComp && (
+            <span className={`text-xs px-2.5 py-1 rounded-full border font-medium ${phaseBadge}`}>
+              {bodyComp.phase_label}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5 mb-4">
+          <div className="rounded-xl bg-slate-900/75 border border-slate-800/80 p-3">
+            <div className="text-[11px] text-slate-400">Aktuell</div>
+            <div className="text-base sm:text-lg font-bold text-cyan-200 tabular-nums mt-0.5">
+              {latestWeight !== null ? `${latestWeight.toFixed(1).replace(".", ",")} kg` : "—"}
+            </div>
+            <div className="text-[11px] text-purple-300 tabular-nums">
+              {latestBodyFat !== null ? `${latestBodyFat.toFixed(1).replace(".", ",")} % KFA` : "KFA —"}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-900/75 border border-slate-800/80 p-3">
+            <div className="text-[11px] text-slate-400">Wochen-Rate</div>
+            <div className="text-base sm:text-lg font-bold text-white tabular-nums mt-0.5">
+              {bodyComp?.weekly_rate_kg !== null && bodyComp?.weekly_rate_kg !== undefined
+                ? `${bodyComp.weekly_rate_kg > 0 ? "+" : ""}${bodyComp.weekly_rate_kg.toFixed(2).replace(".", ",")} kg`
+                : "—"}
+            </div>
+            <div className="text-[11px] text-slate-400">pro Woche</div>
+          </div>
+          <div className="rounded-xl bg-slate-900/75 border border-slate-800/80 p-3">
+            <div className="text-[11px] text-slate-400">Fettfreie Masse</div>
+            <div className="text-base sm:text-lg font-bold text-emerald-300 tabular-nums mt-0.5">
+              {bodyComp?.latest_lbm_kg !== null && bodyComp?.latest_lbm_kg !== undefined
+                ? `${bodyComp.latest_lbm_kg.toFixed(1).replace(".", ",")} kg`
+                : "—"}
+            </div>
+            <div className="text-[11px] text-slate-400 tabular-nums">
+              {bodyComp?.lbm_delta_kg !== null && bodyComp?.lbm_delta_kg !== undefined
+                ? `${bodyComp.lbm_delta_kg > 0 ? "+" : ""}${bodyComp.lbm_delta_kg.toFixed(1).replace(".", ",")} kg Trend`
+                : "LBM"}
+            </div>
           </div>
         </div>
+
         {bodyPoints.length > 0 ? (
           <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -302,8 +343,18 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
                   dataKey="weight_kg"
                   name="Gewicht (kg)"
                   stroke="#22d3ee"
-                  strokeWidth={2.4}
+                  strokeWidth={2}
                   dot={{ r: 3, fill: "#22d3ee" }}
+                  connectNulls
+                />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="trend_weight_kg"
+                  name="Trend-Gewicht (kg)"
+                  stroke="#10b981"
+                  strokeWidth={2.2}
+                  dot={false}
                   connectNulls
                 />
                 {hasBodyFat && (
@@ -315,7 +366,7 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
                     stroke="#a855f7"
                     strokeWidth={2}
                     strokeDasharray="4 3"
-                    dot={{ r: 3, fill: "#a855f7" }}
+                    dot={{ r: 2.5, fill: "#a855f7" }}
                     connectNulls
                   />
                 )}
@@ -324,7 +375,7 @@ export const HealthView: React.FC<Props> = ({ data, days, onDaysChange }) => {
           </div>
         ) : (
           <div className="h-28 flex items-center justify-center text-xs text-slate-500 text-center px-4">
-            Noch keine Waage-Daten vorhanden — Insmart Waage über Fitbit / Health Connect verbinden und Sync ausführen.
+            Noch keine Waage-Daten vorhanden — Insmart Waage über Fitbit / Health Connect verbinden oder CSV unter Sync hochladen.
           </div>
         )}
       </div>

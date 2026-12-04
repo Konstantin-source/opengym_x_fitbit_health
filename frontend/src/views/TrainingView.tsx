@@ -337,8 +337,18 @@ export const TrainingView: React.FC<Props> = ({ data, onRefresh }) => {
                 <MetricInfo metric="e1rm" />
               </h3>
               {activeTrend && (
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Aktuell: <span className="text-white font-semibold">{activeTrend.latest_e1rm} kg</span> · Best: {activeTrend.best_e1rm} kg ({activeTrend.delta_pct >= 0 ? "+" : ""}{activeTrend.delta_pct}%)
+                <p className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>
+                    Aktuell: <span className="text-white font-semibold">{activeTrend.latest_e1rm} kg</span> · Best: {activeTrend.best_e1rm} kg ({activeTrend.delta_pct >= 0 ? "+" : ""}{activeTrend.delta_pct}%)
+                  </span>
+                  {activeTrend.relative_e1rm !== null && activeTrend.relative_e1rm !== undefined && (
+                    <span
+                      className="rounded-md bg-cyan-500/15 border border-cyan-500/30 px-1.5 py-0.5 text-[11px] font-medium text-cyan-200 tabular-nums"
+                      title="Relatives e1RM ÷ Körpergewicht"
+                    >
+                      {activeTrend.relative_e1rm.toFixed(2)}× BW
+                    </span>
+                  )}
                 </p>
               )}
             </div>

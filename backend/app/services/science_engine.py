@@ -518,6 +518,7 @@ def compute_muscle_volume_and_recovery(
 def compute_exercise_e1rm_trends(
     workouts: list[dict[str, Any]],
     sets_rows: list[dict[str, Any]],
+    latest_weight_kg: float | None = None,
 ) -> list[dict[str, Any]]:
     """Compute e1RM progression and trend per frequently trained exercise."""
     workout_dates = {w["id"]: str(w["date"])[:10] for w in workouts}
@@ -553,11 +554,16 @@ def compute_exercise_e1rm_trends(
         else:
             status = "plateau"
 
+        rel_latest = round(latest_val / latest_weight_kg, 2) if latest_weight_kg and latest_weight_kg > 25 else None
+        rel_best = round(best_val / latest_weight_kg, 2) if latest_weight_kg and latest_weight_kg > 25 else None
+
         trends.append(
             {
                 "exercise_name": ex_name,
                 "latest_e1rm": latest_val,
                 "best_e1rm": best_val,
+                "relative_e1rm": rel_latest,
+                "best_relative_e1rm": rel_best,
                 "delta_pct": delta_pct,
                 "is_pr": latest_val >= best_val and len(points) >= 3,
                 "status": status,
@@ -568,6 +574,114 @@ def compute_exercise_e1rm_trends(
 
     trends.sort(key=lambda x: x["sessions"], reverse=True)
     return trends[:12]
+
+
+def compute_body_composition_summary(health_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute EWMA weight trend, weekly rate (kg/week), and Lean Body Mass (LBM)."""
+    series: list[dict[str, Any]] = []
+    ewma: float | None = None
+    alpha = 0.30
+
+    for row in health_rows:
+        d_str = str(row.get("date") or "")[:10]
+        if not d_str:
+            continue
+        w = row.get("weight_kg")
+        bf = row.get("body_fat_pct")
+        if w is None and bf is None:
+            continue
+        w_val = round(float(w), 2) if w is not None else None
+        bf_val = round(float(bf), 1) if bf is not None else None
+        if w_val is not None:
+            ewma = w_val if ewma is None else (alpha * w_val + (1.0 - alpha) * ewma)
+        lbm = round(w_val * (1.0 - bf_val / 100.0), 1) if (w_val is not None and bf_val is not None) else None
+        series.append(
+            {
+                "date": d_str,
+                "shortDate": d_str[5:],
+                "weight_kg": w_val,
+                "trend_weight_kg": round(ewma, 2) if ewma is not None else None,
+                "body_fat_pct": bf_val,
+                "lbm_kg": lbm,
+            }
+        )
+
+    weight_pts = [p for p in series if p["weight_kg"] is not None]
+    bf_pts = [p for p in series if p["body_fat_pct"] is not None]
+    lbm_pts = [p for p in series if p["lbm_kg"] is not None]
+
+    latest_weight = weight_pts[-1]["weight_kg"] if weight_pts else None
+    latest_bf = bf_pts[-1]["body_fat_pct"] if bf_pts else None
+    latest_lbm = lbm_pts[-1]["lbm_kg"] if lbm_pts else None
+    latest_date = series[-1]["date"] if series else None
+
+    lbm_delta: float | None = None
+    if len(lbm_pts) >= 2:
+        try:
+            ref_d = date.fromisoformat(lbm_pts[-1]["date"])
+            recent_lbm = [p for p in lbm_pts if (ref_d - date.fromisoformat(p["date"])).days <= 90]
+            base_lbm = recent_lbm[0] if len(recent_lbm) >= 2 else lbm_pts[0]
+            lbm_delta = round(lbm_pts[-1]["lbm_kg"] - base_lbm["lbm_kg"], 1)
+        except ValueError:
+            lbm_delta = round(lbm_pts[-1]["lbm_kg"] - lbm_pts[0]["lbm_kg"], 1)
+
+    weekly_rate: float | None = None
+    if len(weight_pts) >= 2:
+        try:
+            last_d = date.fromisoformat(weight_pts[-1]["date"])
+            recent_w = [p for p in weight_pts if (last_d - date.fromisoformat(p["date"])).days <= 60]
+            window = recent_w if len(recent_w) >= 2 and (date.fromisoformat(recent_w[-1]["date"]) - date.fromisoformat(recent_w[0]["date"])).days >= 5 else weight_pts
+            span_days = (date.fromisoformat(window[-1]["date"]) - date.fromisoformat(window[0]["date"])).days
+            if span_days >= 5:
+                d0 = date.fromisoformat(window[0]["date"])
+                xs = [(date.fromisoformat(p["date"]) - d0).days for p in window]
+                ys = [float(p["weight_kg"]) for p in window]
+                x_mean = statistics.fmean(xs)
+                y_mean = statistics.fmean(ys)
+                denom = sum((x - x_mean) ** 2 for x in xs)
+                if denom > 0:
+                    slope_per_day = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)) / denom
+                    weekly_rate = round(slope_per_day * 7.0, 2)
+        except Exception:
+            weekly_rate = None
+
+    if weekly_rate is None:
+        phase = "no_data"
+        phase_label = "Zu wenig Verlauf"
+        advice = "Mindestens 2 Messungen im Abstand von 5+ Tagen nötig für die Wochen-Rate."
+    elif weekly_rate > 0.45:
+        phase = "fast_bulk"
+        phase_label = "Schneller Aufbau"
+        advice = f"+{weekly_rate:.2f} kg/Woche — bei KFA-Fokus Kalorienüberschuss leicht drosseln (~200 kcal)."
+    elif weekly_rate >= 0.12:
+        phase = "lean_bulk"
+        phase_label = "Lean Bulk"
+        advice = f"+{weekly_rate:.2f} kg/Woche — idealer Bereich für sauberen Muskelaufbau bei wenig Fettansatz."
+    elif weekly_rate > -0.12:
+        phase = "maintenance"
+        phase_label = "Erhalt / Recomp"
+        advice = "Gewicht stabil — optimal für Kraftsteigerung und Body Recomposition."
+    elif weekly_rate >= -0.60:
+        phase = "cut"
+        phase_label = "Moderater Cut"
+        advice = f"{weekly_rate:.2f} kg/Woche — gesundes Defizit mit gutem Muskelschutz."
+    else:
+        phase = "fast_cut"
+        phase_label = "Schneller Cut"
+        advice = f"{weekly_rate:.2f} kg/Woche — sehr hohes Defizit, Protein & LBM im Blick behalten."
+
+    return {
+        "latest_weight_kg": latest_weight,
+        "latest_body_fat_pct": latest_bf,
+        "latest_lbm_kg": latest_lbm,
+        "lbm_delta_kg": lbm_delta,
+        "weekly_rate_kg": weekly_rate,
+        "phase": phase,
+        "phase_label": phase_label,
+        "advice": advice,
+        "latest_date": latest_date,
+        "series": series,
+    }
 
 
 def compute_personal_correlations(
@@ -1015,7 +1129,12 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         readiness_score=readiness.get("score"),
         sore_muscles=active_checkin.get("sore_muscles") if active_checkin else [],
     )
-    e1rm_trends = compute_exercise_e1rm_trends(workouts, sets_rows)
+    body_composition = compute_body_composition_summary(health_rows)
+    e1rm_trends = compute_exercise_e1rm_trends(
+        workouts,
+        sets_rows,
+        latest_weight_kg=body_composition.get("latest_weight_kg"),
+    )
     rir_summary = compute_rir_summary(workouts, sets_rows)
     correlations = compute_personal_correlations(health_rows[-days:], workouts)
 
@@ -1025,6 +1144,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         "illness_warning": illness_warning,
         "acwr": acwr,
         "rir_summary": rir_summary,
+        "body_composition": body_composition,
         "muscle_volume": volume_report,
         "muscle_recovery": recovery_report,
         "e1rm_trends": e1rm_trends,

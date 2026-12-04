@@ -36,6 +36,8 @@ from app.services.opengym_sync import (
 from app.services.science_engine import (
     build_analytics_snapshot,
     build_daily_history,
+    compute_body_composition_summary,
+    compute_exercise_e1rm_trends,
     compute_illness_warning,
     compute_muscle_volume_and_recovery,
     compute_rir_summary,
@@ -657,3 +659,31 @@ def test_weight_csv_import_german_format(isolated_env):
     assert by_date["2026-12-01"]["weight_kg"] == 82.4
     assert by_date["2026-12-01"]["body_fat_pct"] == 17.2
     assert by_date["2026-12-02"]["weight_kg"] == 81.9
+
+
+def test_body_composition_and_relative_strength():
+    health_rows = [
+        {"date": "2026-11-01", "weight_kg": 70.0, "body_fat_pct": 14.0},
+        {"date": "2026-11-15", "weight_kg": 70.5, "body_fat_pct": 14.0},
+        {"date": "2026-11-29", "weight_kg": 71.0, "body_fat_pct": 14.0},
+    ]
+    bc = compute_body_composition_summary(health_rows)
+    assert bc["latest_weight_kg"] == 71.0
+    assert bc["latest_body_fat_pct"] == 14.0
+    assert bc["latest_lbm_kg"] == round(71.0 * 0.86, 1)
+    assert bc["weekly_rate_kg"] == 0.25
+    assert bc["phase"] == "lean_bulk"
+
+    trends = compute_exercise_e1rm_trends(
+        workouts=[
+            {"id": "w1", "date": "2026-11-20"},
+            {"id": "w2", "date": "2026-11-29"},
+        ],
+        sets_rows=[
+            {"workout_id": "w1", "exercise_name": "Bench Press", "is_warmup": 0, "estimated_1rm": 80.0},
+            {"workout_id": "w2", "exercise_name": "Bench Press", "is_warmup": 0, "estimated_1rm": 85.2},
+        ],
+        latest_weight_kg=bc["latest_weight_kg"],
+    )
+    assert len(trends) == 1
+    assert trends[0]["relative_e1rm"] == round(85.2 / 71.0, 2)

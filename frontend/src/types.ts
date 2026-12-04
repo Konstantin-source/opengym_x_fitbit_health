@@ -56,6 +56,8 @@ export interface E1rmTrend {
   exercise_name: string;
   latest_e1rm: number;
   best_e1rm: number;
+  relative_e1rm?: number | null;
+  best_relative_e1rm?: number | null;
   delta_pct: number;
   is_pr: boolean;
   status: "improving" | "plateau" | "declining";
@@ -200,12 +202,35 @@ export interface RirSummary {
   };
 }
 
+export interface BodyCompositionPoint {
+  date: string;
+  shortDate: string;
+  weight_kg: number | null;
+  trend_weight_kg: number | null;
+  body_fat_pct: number | null;
+  lbm_kg: number | null;
+}
+
+export interface BodyCompositionData {
+  latest_weight_kg: number | null;
+  latest_body_fat_pct: number | null;
+  latest_lbm_kg: number | null;
+  lbm_delta_kg: number | null;
+  weekly_rate_kg: number | null;
+  phase: "fast_bulk" | "lean_bulk" | "maintenance" | "cut" | "fast_cut" | "no_data";
+  phase_label: string;
+  advice: string;
+  latest_date: string | null;
+  series: BodyCompositionPoint[];
+}
+
 export interface DashboardOverview {
   readiness: ReadinessData;
   sleep_debt: SleepDebtData;
   illness_warning: IllnessWarningData;
   acwr: AcwrData;
   rir_summary?: RirSummary;
+  body_composition?: BodyCompositionData;
   muscle_volume: MuscleVolumeItem[];
   muscle_recovery: MuscleRecoveryItem[];
   e1rm_trends: E1rmTrend[];

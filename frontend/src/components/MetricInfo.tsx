@@ -11,7 +11,8 @@ export type MetricDocKey =
   | "mev_mrv"
   | "muscle_recovery"
   | "e1rm"
-  | "rir";
+  | "rir"
+  | "body_comp";
 
 const METRIC_DOCS: Record<
   MetricDocKey,
@@ -126,6 +127,17 @@ const METRIC_DOCS: Record<
       "1–2 RIR: Hypertrophie-Sweet-Spot (optimal für Progression)",
       "3 RIR: Sauberer Reiz bei geringer Ermüdung",
       "4+ RIR: Locker / Technik / Aufwärm-nah",
+    ],
+  },
+  body_comp: {
+    title: "Wochen-Rate, Fettfreie Masse & Relative Kraft",
+    formula: "LBM = Gewicht × (1 − KFA ÷ 100) · Wochen-Rate = geglätteter Trend (kg/Woche) · Rel. Kraft = e1RM ÷ Körpergewicht",
+    summary:
+      "Filtert tägliche Wasserschwankungen heraus und zeigt, ob sich dein Körpergewicht im richtigen Tempo verändert und ob deine fettfreie Masse (LBM) mitwächst.",
+    zones: [
+      "+0,12 bis +0,45 kg/Woche: Lean Bulk (sauberer Aufbau)",
+      "±0,12 kg/Woche: Erhalt / Body Recomposition",
+      "−0,12 bis −0,60 kg/Woche: Moderater Cut mit Muskelschutz",
     ],
   },
 };
