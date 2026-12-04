@@ -1637,6 +1637,59 @@ def delete_goal(goal_id: str, permanent: bool = False, session: Session = Depend
     return {"status": "archived", "goal_id": goal_id}
 
 
+class GoalDepositPayload(BaseModel):
+    tier: str = "M"
+    note: Optional[str] = None
+    entry_date: Optional[str] = None
+
+
+@router.post("/goals/{goal_id}/deposit")
+def deposit_goal(goal_id: str, payload: GoalDepositPayload, session: Session = Depends(get_session)):
+    entity = session.get(GoalEntity, goal_id)
+    if not entity:
+        raise HTTPException(status_code=404, detail="Ziel nicht gefunden.")
+
+    tier = (payload.tier or "M").strip().upper()
+    tier_map = {
+        "S": (0.4, 1),
+        "M": (1.25, 2),
+        "L": (3.5, 3),
+    }
+    if tier not in tier_map:
+        raise HTTPException(status_code=400, detail="Ungültige Größe (S, M oder L).")
+
+    target_date = (payload.entry_date or date.today().isoformat()).strip()
+    try:
+        date.fromisoformat(target_date)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Ungültiges Datum.") from exc
+
+    hours_val, points_val = tier_map[tier]
+    note_val = (payload.note or "").strip() or f"Schnell-Einzahlung ({tier})"
+
+    log = GoalLogEntity(
+        goal_id=goal_id,
+        entry_date=target_date,
+        hours=hours_val,
+        count=1,
+        note=note_val,
+    )
+    session.add(log)
+    session.commit()
+    session.refresh(log)
+
+    return {
+        "status": "ok",
+        "log_id": log.id,
+        "goal_id": goal_id,
+        "entry_date": target_date,
+        "tier": tier,
+        "points": points_val,
+        "hours": hours_val,
+        "note": note_val,
+    }
+
+
 # --- 4. People & Social Radar ---
 
 class PersonPayload(BaseModel):

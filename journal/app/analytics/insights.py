@@ -54,14 +54,83 @@ def compute_diary_streak(session: Session, reference_date: Optional[date] = None
     return streak
 
 
+def _log_to_tier_and_points(
+    hours: Optional[float],
+    count: Optional[int],
+    note: Optional[str] = None,
+) -> tuple[str, int]:
+    """Map a goal log's effort to an S/M/L focus tier and 1/2/3 points."""
+    if hours is not None and hours > 0:
+        if hours < 0.75:
+            return ("S", 1)
+        if hours < 2.25:
+            return ("M", 2)
+        return ("L", 3)
+    if count is not None and count > 0:
+        if count >= 3:
+            return ("L", 3)
+        if count == 2:
+            return ("M", 2)
+        return ("S", 1)
+    return ("S", 1)
+
+
+def _points_to_tier(points: int) -> Optional[str]:
+    if points <= 0:
+        return None
+    if points == 1:
+        return "S"
+    if points == 2:
+        return "M"
+    return "L"
+
+
+def _week_key_to_monday(iso_week: str) -> Optional[date]:
+    try:
+        y_str, w_str = iso_week.split("-W")
+        return date.fromisocalendar(int(y_str), int(w_str), 1)
+    except Exception:
+        return None
+
+
+def _build_gentle_impulse(
+    progress_list: list[dict[str, Any]],
+    focus_30d: list[dict[str, Any]],
+    quiet_goals: list[dict[str, Any]],
+) -> Optional[str]:
+    if not progress_list:
+        return None
+    if quiet_goals:
+        quietest = sorted(
+            quiet_goals,
+            key=lambda q: (q["days_since_last"] is None, q["days_since_last"] or 0),
+            reverse=True,
+        )[0]
+        days = quietest["days_since_last"]
+        if days is None:
+            return f"Für „{quietest['title']}“ gab es noch keine Einzahlung – vielleicht ein kleiner S-Moment die Tage?"
+        return f"Bei „{quietest['title']}“ war es {days} Tage ruhig – vielleicht tut dir heute ein kleiner Impuls dafür gut?"
+    if len(focus_30d) >= 2 and focus_30d[0]["share_pct"] >= 55:
+        top = focus_30d[0]
+        other = focus_30d[-1]
+        return f"Viel Energie ging zuletzt in „{top['title']}“ – vielleicht ein kleiner Ausgleich für „{other['title']}“?"
+    return "Schöner Mix in den letzten 30 Tagen – deine Einzahlungen sind im Fluss."
+
+
 def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> dict[str, Any]:
     target_week = iso_week or get_iso_week_key(date.today().isoformat())
     goals = list(session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all())
     logs = list(session.exec(select(GoalLogEntity)).all())
 
+    today = date.today()
+    cutoff_30d = today - timedelta(days=29)
+    cutoff_7d = today - timedelta(days=6)
+
     # Map: (goal_id, week_key) -> value, and (goal_id, weekday_0_6) for target_week
     week_totals: dict[tuple[str, str], float] = {}
     day_values: dict[tuple[str, int], float] = {}
+    day_points: dict[tuple[str, str], int] = {}
+    goal_logs: dict[str, list[tuple[GoalLogEntity, str, int, Optional[date]]]] = {}
 
     for log in logs:
         wk = get_iso_week_key(log.entry_date)
@@ -69,12 +138,21 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
         if val <= 0:
             continue
         week_totals[(log.goal_id, wk)] = week_totals.get((log.goal_id, wk), 0.0) + val
-        if wk == target_week:
-            try:
-                wd = date.fromisoformat(log.entry_date).weekday()
-                day_values[(log.goal_id, wd)] = day_values.get((log.goal_id, wd), 0.0) + val
-            except ValueError:
-                pass
+
+        tier, pts = _log_to_tier_and_points(log.hours, log.count, log.note)
+        day_points[(log.goal_id, log.entry_date)] = day_points.get((log.goal_id, log.entry_date), 0) + pts
+
+        parsed_dt: Optional[date] = None
+        try:
+            parsed_dt = date.fromisoformat(log.entry_date)
+        except ValueError:
+            pass
+
+        goal_logs.setdefault(log.goal_id, []).append((log, tier, pts, parsed_dt))
+
+        if wk == target_week and parsed_dt is not None:
+            wd = parsed_dt.weekday()
+            day_values[(log.goal_id, wd)] = day_values.get((log.goal_id, wd), 0.0) + val
 
     last_8_weeks = _previous_week_keys(target_week, 8)
     progress_list = []
@@ -99,16 +177,83 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
 
         # Weekly streak (counting backwards from previous week, plus current if already met)
         streak = 0
-        # Check current week first
         if current_val >= target:
             streak += 1
-        # Check prior weeks
         prior_weeks = _previous_week_keys(target_week, 26)[:-1]
         for wk in reversed(prior_weeks):
             if week_totals.get((g.goal_id, wk), 0.0) >= target:
                 streak += 1
             else:
                 break
+
+        # Deposit / Contribution metrics
+        g_entries = goal_logs.get(g.goal_id, [])
+        total_deposits = len(g_entries)
+        deposits_30d = 0
+        deposits_7d = 0
+        points_30d = 0
+        points_total = 0
+        hours_30d = 0.0
+        hours_total = 0.0
+        active_days_30d_set: set[str] = set()
+        last_dt: Optional[date] = None
+
+        for log, _tier, pts, parsed_dt in g_entries:
+            points_total += pts
+            hrs = float(log.hours or 0.0)
+            hours_total += hrs
+            if parsed_dt is not None:
+                if last_dt is None or parsed_dt > last_dt:
+                    last_dt = parsed_dt
+                if cutoff_30d <= parsed_dt <= today:
+                    deposits_30d += 1
+                    points_30d += pts
+                    hours_30d += hrs
+                    active_days_30d_set.add(log.entry_date)
+                if cutoff_7d <= parsed_dt <= today:
+                    deposits_7d += 1
+
+        last_activity_date = last_dt.isoformat() if last_dt else None
+        days_since_last = (today - last_dt).days if last_dt else None
+
+        if (days_since_last is not None and days_since_last <= 3) or deposits_7d >= 2:
+            momentum_state = "active"
+            momentum_label = "✨ Aktiv"
+        elif (days_since_last is not None and days_since_last <= 10) or deposits_30d >= 2:
+            momentum_state = "flowing"
+            momentum_label = "🌿 Im Fluss"
+        else:
+            momentum_state = "quiet"
+            momentum_label = "💤 Ruht gerade"
+
+        # 8-week heatmap (8 weeks x 7 days)
+        heatmap_8w: list[list[dict[str, Any]]] = []
+        for wk in last_8_weeks:
+            monday = _week_key_to_monday(wk)
+            if monday is None:
+                continue
+            week_cells = []
+            for wd in range(7):
+                d_iso = (monday + timedelta(days=wd)).isoformat()
+                pts = day_points.get((g.goal_id, d_iso), 0)
+                week_cells.append({
+                    "date": d_iso,
+                    "points": pts,
+                    "tier": _points_to_tier(pts),
+                })
+            heatmap_8w.append(week_cells)
+
+        # Latest up to 3 diary notes
+        noted = [
+            (log.entry_date, log.id or 0, log.note.strip(), tier)
+            for log, tier, _pts, _dt in g_entries
+            if log.note and log.note.strip()
+        ]
+        noted.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        recent_notes = [
+            {"date": d, "note": n, "tier": t}
+            for d, _id, n, t in noted[:3]
+        ]
 
         progress_list.append({
             "goal_id": g.goal_id,
@@ -125,9 +270,60 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
             "streak_weeks": streak,
             "sparkline": sparkline,
             "deadline": g.deadline,
+            "total_deposits": total_deposits,
+            "deposits_30d": deposits_30d,
+            "deposits_7d": deposits_7d,
+            "points_30d": points_30d,
+            "points_total": points_total,
+            "active_days_30d": len(active_days_30d_set),
+            "hours_30d": round(hours_30d, 1),
+            "hours_total": round(hours_total, 1),
+            "last_activity_date": last_activity_date,
+            "days_since_last": days_since_last,
+            "momentum_state": momentum_state,
+            "momentum_label": momentum_label,
+            "heatmap_8w": heatmap_8w,
+            "recent_notes": recent_notes,
         })
 
-    return {"iso_week": target_week, "goals": progress_list}
+    total_points_30d = sum(p["points_30d"] for p in progress_list)
+    total_days_30d = sum(p["active_days_30d"] for p in progress_list)
+    focus_30d = [
+        {
+            "goal_id": p["goal_id"],
+            "title": p["title"],
+            "emoji": p["emoji"],
+            "color": p["color"],
+            "points_30d": p["points_30d"],
+            "active_days_30d": p["active_days_30d"],
+            "hours_30d": p["hours_30d"],
+            "share_pct": round((p["points_30d"] / total_points_30d) * 100.0, 1) if total_points_30d > 0 else 0.0,
+            "days_share_pct": round((p["active_days_30d"] / total_days_30d) * 100.0, 1) if total_days_30d > 0 else 0.0,
+        }
+        for p in sorted(progress_list, key=lambda x: (x["points_30d"], x["active_days_30d"]), reverse=True)
+        if p["points_30d"] > 0 or p["active_days_30d"] > 0
+    ]
+
+    quiet_goals = [
+        {
+            "goal_id": p["goal_id"],
+            "title": p["title"],
+            "emoji": p["emoji"],
+            "days_since_last": p["days_since_last"],
+        }
+        for p in progress_list
+        if p["momentum_state"] == "quiet"
+    ]
+
+    gentle_impulse = _build_gentle_impulse(progress_list, focus_30d, quiet_goals)
+
+    return {
+        "iso_week": target_week,
+        "goals": progress_list,
+        "focus_30d": focus_30d,
+        "quiet_goals": quiet_goals,
+        "gentle_impulse": gentle_impulse,
+    }
 
 
 def compute_milestone_candidates(session: Session, entry_date: str) -> list[dict[str, Any]]:

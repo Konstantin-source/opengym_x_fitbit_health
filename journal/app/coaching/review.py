@@ -214,7 +214,18 @@ def _generate_week_ai(
             for e in entries
         )
         goals_txt = json.dumps(
-            [{"title": g["title"], "current": g["current"], "target": g["target_per_week"], "kind": g["kind"]} for g in goals],
+            [
+                {
+                    "title": g["title"],
+                    "deposits_7d": g.get("deposits_7d", 0),
+                    "deposits_30d": g.get("deposits_30d", 0),
+                    "points_30d": g.get("points_30d", 0),
+                    "days_since_last": g.get("days_since_last"),
+                    "momentum": g.get("momentum_label"),
+                    "recent_notes": [n["note"] for n in g.get("recent_notes", [])[:2]],
+                }
+                for g in goals
+            ],
             ensure_ascii=False,
         )
         training_line = ""
@@ -226,8 +237,8 @@ def _generate_week_ai(
             )
         prompt = (
             f"Erstelle einen warmen, ehrlichen, konkreten Wochenkompass auf Deutsch für {iso_week}.\n"
-            "Kein Business-Sprech, keine Floskeln. Beziehe dich direkt auf die Einträge, Menschen und Ziele.\n\n"
-            f"Ziele: {goals_txt}\n"
+            "Kein Business-Sprech, keine Floskeln, kein Leistungsdruck. Ziele sind Einzahlungskonten: feiere, worauf eingezahlt wurde, und gib nur bei Bedarf einen sanften Impuls für Ziele, die länger geruht haben oder wenn viel gechillt wurde.\n\n"
+            f"Ziele (Einzahlungen): {goals_txt}\n"
             f"Häufige Kontakte: {json.dumps(top_people, ensure_ascii=False)}\n"
             f"Wins: {[w.title for w in wins]}\n"
             f"{training_line}\n"
@@ -398,6 +409,7 @@ def _generate_month_ai(
             )
         prompt = (
             f"Fasse den Monat {month_str} in 5 ehrlichen, persönlichen Sätzen zusammen.\n"
+            "Würdige, worauf der Nutzer eingezahlt hat, und gib bei `next_month_focus` einen sanften, druckfreien Impuls (z. B. wenn viel gechillt wurde oder ein Lebensbereich etwas ruhig war).\n"
             f"Ø Stimmung: {avg_mood}/10, Ø Schlaf: {avg_sleep}h, Wins: {[w.title for w in wins]}\n"
             f"Top-Kontakte: {top_people}\n"
             f"{training_line}\n"

@@ -95,9 +95,9 @@ REGELN FÜR PROSA (Stufe 'mittel'):
 - WICHTIG: Behalte den Tonfall, Wortschatz und Humor der Person zu 100 % bei. Erfinde KEINE Fakten, keine Gefühle und keine Details, die nicht gesagt wurden. Kein Coaching-Sprech!
 
 REGELN FÜR ZIELE:
-- Ordne Aktivitäten den passenden `goal_id` aus der Liste der aktiven Ziele zu.
-- Hat das Ziel `kind == "hours"`, fülle `hours` (realistische Schätzung, wenn keine genaue Zeit genannt wurde).
-- Hat das Ziel `kind == "count"`, fülle `count` (meist 1).
+- Ordne Aktivitäten den passenden `goal_id` aus der Liste der aktiven Ziele zu. Ziele sind Einzahlungskonten (keine starren Wochenquoten).
+- Schätze für `hours` immer grob passend zum Aufwand (S ≈ 0.4 für kurzen Impuls/kleine Erledigung, M ≈ 1.25 für einen soliden 1–2h Block wie Gym/Treffen, L ≈ 3.5 für einen großen Block wie Arbeitstag/längeres Projekt), wenn keine genaue Dauer genannt wurde.
+- Setze `count` auf 1 (pro Einzahlung) und schreibe eine kurze, prägnante `note` (was genau dafür gemacht wurde).
 - Schlage in `new_goal_suggestions` ein neues Ziel vor, wenn der Nutzer ausdrücklich ein neues Ziel / einen neuen Vorsatz erwähnt (z. B. „Ich will ab jetzt 3x pro Woche joggen“, „Neues Ziel: ...“) oder etwas klar Wichtiges noch gar nicht durch aktive Ziele abgedeckt ist. Gib passende `aliases` (Kleinbuchstaben) mit an.
 
 REGELN FÜR MENSCHEN:

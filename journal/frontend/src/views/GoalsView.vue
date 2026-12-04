@@ -227,10 +227,53 @@ async function restoreGoal(goalId) {
   await loadGoals()
 }
 
-function ringOffset(pct) {
-  const c = 2 * Math.PI * 24
-  const clamped = Math.min(100, Math.max(0, pct || 0))
-  return c - (clamped / 100) * c
+const focusMode = ref('points')
+const depositingKey = ref(null)
+const depositFeedback = ref({})
+
+async function quickDeposit(g, tier) {
+  const key = `${g.goal_id}:${tier}`
+  depositingKey.value = key
+  try {
+    const res = await fetch(`/api/goals/${g.goal_id}/deposit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tier }),
+    })
+    if (res.ok) {
+      depositFeedback.value = { ...depositFeedback.value, [g.goal_id]: `✓ +${tier}` }
+      await loadGoals()
+      setTimeout(() => {
+        const copy = { ...depositFeedback.value }
+        delete copy[g.goal_id]
+        depositFeedback.value = copy
+      }, 1800)
+    }
+  } finally {
+    depositingKey.value = null
+  }
+}
+
+function cellStyle(cell, color) {
+  if (!cell || !cell.points) {
+    return { backgroundColor: 'rgba(255, 255, 255, 0.06)' }
+  }
+  const opacity = cell.tier === 'S' ? 0.38 : cell.tier === 'M' ? 0.68 : 1
+  return {
+    backgroundColor: color || '#38bdf8',
+    opacity,
+  }
+}
+
+function momentumClass(state) {
+  if (state === 'active') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+  if (state === 'flowing') return 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+  return 'bg-gray-800/80 text-gray-400 border-gray-700/60'
+}
+
+function formatNoteDate(iso) {
+  if (!iso || iso.length < 10) return iso || ''
+  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`
 }
 
 onMounted(loadGoals)
@@ -242,7 +285,7 @@ onMounted(loadGoals)
     <div class="flex items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-black text-white tracking-tight">Ziele</h1>
-        <p class="text-xs text-gray-400">Aktuelle Woche: <span class="font-mono text-gray-200">{{ progressData.iso_week }}</span></p>
+        <p class="text-xs text-gray-400">Einzahlungen & Fokus · ohne Wochenzwang</p>
       </div>
       <button @click="openCreate" class="px-4 py-2.5 rounded-2xl bg-sky-500 text-white text-xs font-bold shadow-lg min-h-[44px]">
         + Manuell anlegen
@@ -371,74 +414,171 @@ onMounted(loadGoals)
       </p>
     </div>
 
-    <!-- Active Goals Grid -->
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div
-        v-for="g in progressData.goals"
-        :key="g.goal_id"
-        @click="openEdit(g)"
-        class="bg-gray-900 border border-gray-800 hover:border-gray-700 rounded-3xl p-5 space-y-4 cursor-pointer transition"
-      >
-        <div class="flex items-center justify-between gap-4">
-          <div class="flex items-center gap-3.5">
-            <!-- SVG Progress Ring -->
-            <div class="relative w-14 h-14 flex items-center justify-center shrink-0">
-              <svg class="w-14 h-14 -rotate-90" viewBox="0 0 56 56">
-                <circle cx="28" cy="28" r="24" fill="none" stroke="#1f2937" stroke-width="5" />
-                <circle
-                  cx="28"
-                  cy="28"
-                  r="24"
-                  fill="none"
-                  :stroke="g.color"
-                  stroke-width="5"
-                  stroke-linecap="round"
-                  :stroke-dasharray="2 * Math.PI * 24"
-                  :stroke-dashoffset="ringOffset(g.pct)"
-                />
-              </svg>
-              <span class="absolute text-lg">{{ g.emoji }}</span>
-            </div>
-
-            <div>
-              <h3 class="text-base font-bold text-white">{{ g.title }}</h3>
-              <p class="text-xs font-mono text-gray-400">
-                <b class="text-white">{{ g.current }}</b> / {{ g.target_per_week }} {{ g.kind === 'hours' ? 'h' : '×' }}
-                <span class="ml-2 text-emerald-400" v-if="g.completed">✓ Erreicht</span>
-                <span v-if="g.deadline" class="ml-2 text-gray-500">• bis {{ g.deadline }}</span>
-              </p>
-            </div>
+    <!-- Active Goals: Focus Balance + Deposit Cards -->
+    <div v-else class="space-y-5">
+      <!-- 30-Day Focus Balance + Gentle Impulse -->
+      <div class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-white">30-Tage-Fokus-Balance</h2>
+            <p class="text-[11px] text-gray-400">Worauf du in den letzten 30 Tagen eingezahlt hast</p>
           </div>
-
-          <div class="text-right">
-            <span v-if="g.streak_weeks > 0" class="px-2.5 py-1 rounded-full bg-amber-400/10 border border-amber-400/30 text-amber-300 text-[11px] font-bold">
-              🔥 {{ g.streak_weeks }}W
-            </span>
+          <div class="inline-flex rounded-xl bg-gray-950 border border-gray-800 p-1 text-[11px] font-semibold">
+            <button
+              @click="focusMode = 'points'"
+              :class="focusMode === 'points' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
+              class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
+            >
+              Fokus (S/M/L)
+            </button>
+            <button
+              @click="focusMode = 'days'"
+              :class="focusMode === 'days' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
+              class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
+            >
+              Aktive Tage
+            </button>
           </div>
         </div>
 
-        <!-- Weekday Dots Mo..So + Sparkline -->
-        <div class="flex items-center justify-between gap-2 pt-1 flex-wrap">
-          <div class="flex items-center gap-1 sm:gap-1.5">
+        <div v-if="progressData.focus_30d?.length" class="space-y-2.5">
+          <div class="h-3.5 w-full rounded-full bg-gray-950 overflow-hidden flex gap-0.5 p-0.5 border border-gray-800/80">
             <div
-              v-for="(val, idx) in g.weekdays"
-              :key="idx"
-              class="w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-[10px] font-bold border"
-              :style="val > 0 ? { backgroundColor: g.color + '25', borderColor: g.color, color: '#fff' } : {}"
-              :class="val > 0 ? '' : 'bg-gray-950 border-gray-800 text-gray-600'"
+              v-for="item in progressData.focus_30d"
+              :key="item.goal_id"
+              class="h-full rounded-full transition-all duration-300"
+              :style="{
+                width: (focusMode === 'points' ? item.share_pct : item.days_share_pct) + '%',
+                backgroundColor: item.color || '#38bdf8',
+              }"
+              :title="`${item.title}: ${focusMode === 'points' ? item.share_pct + '%' : item.active_days_30d + ' Tage'}`"
+            />
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <span
+              v-for="item in progressData.focus_30d"
+              :key="item.goal_id"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-gray-950/90 border border-gray-800 text-[11px] text-gray-300"
             >
-              {{ weekDayLabels[idx] }}
+              <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: item.color || '#38bdf8' }"></span>
+              <span>{{ item.emoji }} {{ item.title }}</span>
+              <span class="font-mono text-gray-400">
+                {{ focusMode === 'points' ? `${item.share_pct}%` : `${item.active_days_30d}T` }}
+              </span>
+            </span>
+          </div>
+        </div>
+        <p v-else class="text-xs text-gray-500">
+          Noch keine Einzahlungen in den letzten 30 Tagen – tippe unten auf + S, + M oder + L.
+        </p>
+
+        <div
+          v-if="progressData.gentle_impulse"
+          class="rounded-2xl bg-sky-500/10 border border-sky-500/20 px-3.5 py-2.5 text-xs text-sky-200 flex items-start gap-2"
+        >
+          <span class="shrink-0">💡</span>
+          <span>{{ progressData.gentle_impulse }}</span>
+        </div>
+      </div>
+
+      <!-- Deposit Goal Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          v-for="g in progressData.goals"
+          :key="g.goal_id"
+          class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-5 space-y-4 flex flex-col justify-between"
+        >
+          <div class="space-y-3.5">
+            <!-- Header -->
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-2xl shrink-0">{{ g.emoji }}</span>
+                <div class="min-w-0">
+                  <h3 class="text-base font-bold text-white truncate">{{ g.title }}</h3>
+                  <span class="text-[11px] text-gray-500 uppercase tracking-wider">{{ g.category }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span
+                  class="text-[11px] font-semibold px-2.5 py-1 rounded-full border"
+                  :class="momentumClass(g.momentum_state)"
+                >
+                  {{ g.momentum_label }}
+                </span>
+                <button
+                  @click="openEdit(g)"
+                  class="w-9 h-9 rounded-xl bg-gray-800/80 hover:bg-gray-800 text-gray-300 flex items-center justify-center text-sm"
+                  title="Ziel bearbeiten"
+                >
+                  ✎
+                </button>
+              </div>
+            </div>
+
+            <!-- Deposit Totals -->
+            <div class="flex items-baseline justify-between gap-2">
+              <div class="flex items-baseline gap-2">
+                <span class="text-xl font-black font-mono text-white">{{ g.total_deposits || 0 }}×</span>
+                <span class="text-xs text-gray-400">eingezahlt</span>
+              </div>
+              <div class="text-[11px] font-mono text-gray-400">
+                <span v-if="depositFeedback[g.goal_id]" class="text-emerald-400 font-bold mr-2">{{ depositFeedback[g.goal_id] }}</span>
+                {{ g.deposits_30d || 0 }}× in 30T · ~{{ g.hours_30d || 0 }}h
+              </div>
+            </div>
+
+            <!-- 8-Week Heatmap -->
+            <div v-if="g.heatmap_8w?.length" class="flex items-center justify-between gap-3 bg-gray-950/60 border border-gray-800/70 rounded-2xl p-3">
+              <div class="flex gap-1.5">
+                <div v-for="(week, wi) in g.heatmap_8w" :key="wi" class="flex flex-col gap-1">
+                  <div
+                    v-for="cell in week"
+                    :key="cell.date"
+                    class="w-3 h-3 sm:w-3.5 sm:h-3.5 rounded-[3px] transition-colors"
+                    :style="cellStyle(cell, g.color)"
+                    :title="`${cell.date}${cell.tier ? ' · ' + cell.tier : ''}`"
+                  />
+                </div>
+              </div>
+              <div class="text-right text-[10px] text-gray-500 space-y-0.5 shrink-0">
+                <div>8 Wochen</div>
+                <div v-if="g.last_activity_date" class="font-mono text-gray-400">
+                  zuletzt {{ formatNoteDate(g.last_activity_date) }}
+                </div>
+                <div v-else class="text-gray-600">noch ruhig</div>
+              </div>
+            </div>
+
+            <!-- Recent Diary Notes -->
+            <div v-if="g.recent_notes?.length" class="space-y-1.5">
+              <div
+                v-for="(n, idx) in g.recent_notes"
+                :key="idx"
+                class="flex items-center gap-2 text-xs text-gray-300 bg-gray-950/40 rounded-xl px-2.5 py-1.5"
+              >
+                <span class="font-mono text-[10px] text-gray-500 shrink-0">{{ formatNoteDate(n.date) }}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 shrink-0">{{ n.tier }}</span>
+                <span class="truncate">{{ n.note }}</span>
+              </div>
             </div>
           </div>
 
-          <!-- 8-week Mini Sparkline -->
-          <div class="flex items-end gap-0.5 h-6 shrink-0" title="Letzte 8 Wochen">
-            <div
-              v-for="(sp, i) in g.sparkline"
-              :key="i"
-              class="w-1.5 rounded-t bg-gray-700"
-              :style="{ height: `${Math.max(15, Math.min(100, sp))}%`, backgroundColor: sp >= 100 ? g.color : undefined }"
-            ></div>
+          <!-- 1-Tap S / M / L Deposit Buttons -->
+          <div class="grid grid-cols-3 gap-2 pt-1">
+            <button
+              v-for="opt in [
+                { tier: 'S', sub: '~25m' },
+                { tier: 'M', sub: '~1-2h' },
+                { tier: 'L', sub: '~3h+' },
+              ]"
+              :key="opt.tier"
+              @click="quickDeposit(g, opt.tier)"
+              :disabled="depositingKey === `${g.goal_id}:${opt.tier}`"
+              class="min-h-[44px] rounded-2xl bg-gray-950 hover:bg-gray-800 active:scale-[0.98] border border-gray-800 hover:border-gray-700 px-2 py-2 flex flex-col items-center justify-center transition disabled:opacity-50"
+            >
+              <span class="text-xs font-bold text-white">+ {{ opt.tier }}</span>
+              <span class="text-[10px] text-gray-500">{{ opt.sub }}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -506,7 +646,7 @@ onMounted(loadGoals)
             </select>
           </div>
           <div>
-            <label class="text-[11px] text-gray-400 block mb-1">Wochenziel</label>
+            <label class="text-[11px] text-gray-400 block mb-1">Richtwert / Woche (optional)</label>
             <input type="number" step="0.5" min="0.5" v-model.number="form.target_per_week" class="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-sm text-white" />
           </div>
         </div>
