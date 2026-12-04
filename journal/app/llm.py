@@ -86,7 +86,7 @@ def check_budget(session: Optional[Session], purpose: str) -> None:
         raise BudgetExceededError(
             f"Monatsbudget von {settings.MONTHLY_BUDGET_CAP_EUR:.2f} € erreicht ({total:.2f} € verbraucht)."
         )
-    if total >= settings.MONTHLY_BUDGET_RESERVE_EUR and purpose not in ("capture", "followup", "goal_manage", "win_manage"):
+    if total >= settings.MONTHLY_BUDGET_RESERVE_EUR and purpose not in ("capture", "followup", "goal_manage", "win_manage", "kanban_manage"):
         raise BudgetExceededError(
             f"Budget-Reserve erreicht ({total:.2f} € / {settings.MONTHLY_BUDGET_CAP_EUR:.2f} €): "
             "Nur noch Tageseinträge, Ziele, Wins & Rückfragen erlaubt."

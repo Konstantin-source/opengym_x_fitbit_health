@@ -8,14 +8,17 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.database import get_conn
 from app.services.health_ingest import (
     exchange_google_code,
     get_google_auth_url,
+    import_weight_csv,
     ingest_health_payload,
     sync_google_health,
+    upsert_single_weight_entry,
 )
 from app.services.opengym_sync import inspect_opengym_dir, persist_opengym_data, sync_from_opengym_dir
 
@@ -110,6 +113,47 @@ async def import_health_json_file(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Ungültiges JSON: {exc}") from exc
     return ingest_health_payload(settings.db_path, payload, source="health_import")
+
+
+class WeightEntryPayload(BaseModel):
+    date: str
+    weight_kg: float = Field(..., ge=25.0, le=300.0)
+    body_fat_pct: float | None = Field(default=None, ge=3.0, le=70.0)
+
+
+@router.post("/weight/import")
+async def import_weight_file(
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Import historical weight & body-fat measurements from CSV or JSON."""
+    raw = await file.read()
+    text = raw.decode("utf-8-sig", errors="replace")
+    fname = (file.filename or "").lower()
+    if fname.endswith(".json") or text.lstrip().startswith(("{", "[")):
+        try:
+            payload = json.loads(text)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Ungültiges JSON: {exc}") from exc
+        return ingest_health_payload(settings.db_path, payload, source="weight_import")
+    return import_weight_csv(settings.db_path, text, source="weight_csv")
+
+
+@router.post("/weight/entry")
+def add_weight_entry(
+    body: WeightEntryPayload,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Manually save a weight / body-fat measurement."""
+    try:
+        return upsert_single_weight_entry(
+            settings.db_path,
+            date_str=body.date,
+            weight_kg=body.weight_kg,
+            body_fat_pct=body.body_fat_pct,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/google/auth-url")

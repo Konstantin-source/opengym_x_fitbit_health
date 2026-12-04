@@ -50,13 +50,16 @@ from app.models.schemas import (
 )
 from app.rag.assistant import (
     GoalActionDraft,
+    KanbanActionDraft,
     WinActionDraft,
     parse_goal_command,
+    parse_kanban_command,
     parse_win_command,
 )
 from app.rag.capture import (
     CaptureResult,
     GoalLogDraft,
+    KanbanActionSuggestion,
     PersonConnectionDraft,
     PersonMentionDraft,
     capture_entry,
@@ -394,6 +397,7 @@ async def post_capture_entry(
                 bodyweight=bodyweight,
             )
         else:
+            open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
             result, warning = capture_entry(
                 entry_date=entry_date,
                 goals=goals,
@@ -409,6 +413,8 @@ async def post_capture_entry(
                 done_tasks=done_tasks,
                 workouts=workouts,
                 bodyweight=bodyweight,
+                open_tasks=open_tasks,
+                kanban_labels=kanban_labels,
             )
     except BudgetExceededError as be:
         raise HTTPException(status_code=402, detail=str(be))
@@ -600,6 +606,7 @@ class ConfirmEntryRequest(BaseModel):
     person_connections: list[ConfirmPersonConnection] = []
     accepted_wins: list[ConfirmWinItem] = []
     accepted_new_goals: list[ConfirmNewGoalItem] = []
+    kanban_actions: list[KanbanActionSuggestion] = []
 
 
 def _replace_entry_relations(
@@ -851,6 +858,7 @@ def process_audio_job(job_id: int, bind: Any = None) -> None:
                     if prev_unreviewed_json:
                         result = _merge_unreviewed_suggestions(prev_unreviewed_json, result)
                 else:
+                    open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
                     result, _warning = capture_entry(
                         entry_date=entry_date,
                         goals=goals,
@@ -863,6 +871,8 @@ def process_audio_job(job_id: int, bind: Any = None) -> None:
                         done_tasks=done_tasks,
                         workouts=workouts,
                         bodyweight=bodyweight,
+                        open_tasks=open_tasks,
+                        kanban_labels=kanban_labels,
                     )
 
                 existing = session.get(EntryEntity, entry_date)
@@ -1171,6 +1181,12 @@ def confirm_entry(entry_date: str, payload: ConfirmEntryRequest, session: Sessio
         session.add(goal_obj)
         created_goal_ids.append(gid)
 
+    kanban_applied = _apply_kanban_actions(
+        session,
+        payload.kanban_actions,
+        default_done_date=entry_date,
+    )
+
     session.flush()
     entry.draft_payload_json = _build_draft_from_entry(entry, session).model_dump_json()
     session.commit()
@@ -1183,6 +1199,7 @@ def confirm_entry(entry_date: str, payload: ConfirmEntryRequest, session: Sessio
         "streak_days": streak,
         "created_win_ids": created_win_ids,
         "created_goal_ids": created_goal_ids,
+        "kanban_applied": kanban_applied,
         "milestone_candidates": milestones,
     }
 
@@ -2430,6 +2447,102 @@ def _apply_status_transition(
     return cloned
 
 
+def _load_open_kanban_tasks_and_labels(session: Session) -> tuple[list[dict], list[dict]]:
+    labels = _ensure_default_kanban_labels(session)
+    labels_map = {l.id: l.name for l in labels}
+    open_cards = list(
+        session.exec(
+            select(KanbanCardEntity).where(KanbanCardEntity.status.in_(["todo", "in_progress"]))
+        ).all()
+    )
+    open_cards.sort(key=lambda c: (c.position, c.id or 0))
+    tasks = [
+        {
+            "id": c.id,
+            "title": c.title,
+            "status": c.status,
+            "label_id": c.label_id,
+            "label_name": labels_map.get(c.label_id) if c.label_id else None,
+        }
+        for c in open_cards[:50]
+    ]
+    lbl_list = [{"id": l.id, "name": l.name} for l in labels]
+    return tasks, lbl_list
+
+
+def _apply_kanban_actions(
+    session: Session,
+    actions: list[KanbanActionDraft | KanbanActionSuggestion],
+    default_done_date: Optional[str] = None,
+) -> dict[str, int]:
+    created = 0
+    moved = 0
+    updated = 0
+    deleted = 0
+    now_dt = _utc_now()
+    done_dt = default_done_date or date.today().isoformat()
+
+    for act in actions:
+        act_type = act.action
+        target_status = act.status if act.status in ("todo", "in_progress", "done") else "todo"
+
+        if act_type == "create":
+            title = (act.title or "").strip()
+            if not title:
+                continue
+            col_cards = list(
+                session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == target_status)).all()
+            )
+            next_pos = max((c.position for c in col_cards), default=-1) + 1
+            card = KanbanCardEntity(
+                title=title[:180],
+                description=(act.description or "").strip(),
+                status=target_status,
+                label_id=act.label_id,
+                position=next_pos,
+                done_date=done_dt if target_status == "done" else None,
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+            session.add(card)
+            created += 1
+
+        elif act_type in ("move", "update") and act.card_id:
+            card = session.get(KanbanCardEntity, act.card_id)
+            if not card:
+                continue
+            if (act.title or "").strip():
+                card.title = act.title.strip()[:180]
+            if (act.description or "").strip():
+                card.description = act.description.strip()
+            if act.label_id is not None:
+                card.label_id = act.label_id
+            if card.status != target_status:
+                col_cards = list(
+                    session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == target_status)).all()
+                )
+                card.position = max((c.position for c in col_cards), default=-1) + 1
+                _apply_kanban_done_transition(
+                    session,
+                    card,
+                    target_status,
+                    done_date=done_dt,
+                    auto_clone=False,
+                )
+                moved += 1
+            else:
+                updated += 1
+            card.updated_at = now_dt
+
+        elif act_type == "delete" and act.card_id:
+            card = session.get(KanbanCardEntity, act.card_id)
+            if card:
+                session.delete(card)
+                deleted += 1
+
+    return {"created": created, "moved": moved, "updated": updated, "deleted": deleted}
+
+
 @router.get("/kanban/board")
 def get_kanban_board(session: Session = Depends(get_session)):
     labels = _ensure_default_kanban_labels(session)
@@ -2446,6 +2559,64 @@ def get_kanban_board(session: Session = Depends(get_session)):
         "done_today_count": done_today_count,
         "archived_done_count": archived_done_count,
     }
+
+
+@router.post("/kanban/assistant")
+async def post_kanban_assistant(
+    text: Optional[str] = Form(None),
+    audio_file: Optional[UploadFile] = File(None),
+    audio_seconds: float = Form(0.0),
+    session: Session = Depends(get_session),
+):
+    audio_bytes: Optional[bytes] = None
+    audio_mime = "audio/webm"
+    if audio_file is not None:
+        audio_bytes = await audio_file.read()
+        if audio_bytes:
+            audio_mime = audio_file.content_type or "audio/webm"
+
+    if not audio_bytes and not (text and text.strip()):
+        raise HTTPException(status_code=400, detail="Bitte Text eingeben oder Sprachnotiz aufnehmen.")
+
+    labels = _ensure_default_kanban_labels(session)
+    labels_map = {l.id: l for l in labels}
+    cards = list(session.exec(select(KanbanCardEntity)).all())
+    cards.sort(key=lambda c: (c.position, c.id or 0))
+    serialized_cards = [_serialize_kanban_card(c, labels_map) for c in cards]
+    serialized_labels = [_serialize_kanban_label(l) for l in labels]
+
+    try:
+        result, warning = parse_kanban_command(
+            cards=serialized_cards,
+            labels=serialized_labels,
+            session=session,
+            text=text,
+            audio_bytes=audio_bytes,
+            audio_mime=audio_mime,
+            audio_seconds=audio_seconds,
+        )
+    except BudgetExceededError as be:
+        raise HTTPException(status_code=402, detail=str(be))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    return {
+        "transcript": result.transcript,
+        "summary": result.summary,
+        "actions": [a.model_dump() for a in result.actions],
+        "warning": warning,
+    }
+
+
+class ApplyKanbanActionsRequest(BaseModel):
+    actions: list[KanbanActionDraft] = []
+
+
+@router.post("/kanban/apply-actions")
+def apply_kanban_actions(payload: ApplyKanbanActionsRequest, session: Session = Depends(get_session)):
+    counts = _apply_kanban_actions(session, payload.actions)
+    session.commit()
+    return {"status": "ok", **counts}
 
 
 @router.get("/kanban/done-by-date")

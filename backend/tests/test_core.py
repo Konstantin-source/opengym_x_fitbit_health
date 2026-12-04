@@ -22,6 +22,7 @@ from app.services.health_ingest import (
     _build_step_windows,
     _parse_steps_rollup_buckets,
     _upsert_health_days,
+    import_weight_csv,
     ingest_health_payload,
     parse_google_health_datapoints,
 )
@@ -29,6 +30,7 @@ from app.services.opengym_sync import (
     calculate_epley_1rm,
     map_muscle_group,
     parse_opengym_payload,
+    persist_opengym_data,
     sync_from_opengym_dir,
 )
 from app.services.science_engine import (
@@ -36,6 +38,7 @@ from app.services.science_engine import (
     build_daily_history,
     compute_illness_warning,
     compute_muscle_volume_and_recovery,
+    compute_rir_summary,
     compute_sleep_debt,
     is_checkin_fresh,
 )
@@ -599,3 +602,58 @@ def test_google_health_body_fat_and_migration(tmp_path: Path):
     rows = conn.execute("SELECT date, body_fat_pct FROM health_daily ORDER BY date ASC").fetchall()
     conn.close()
     assert rows == [("2026-12-01", 17.4), ("2026-12-02", 16.8)]
+
+
+def test_rir_parsing_summary_and_patch(isolated_env):
+    db_file, _ = isolated_env
+    today_str = date.today().isoformat()
+    payload = {
+        "unit": "kg",
+        "effort": "rir",
+        "workouts": [
+            {
+                "id": "wk_rir_1",
+                "name": "Push RIR Test",
+                "d": today_str,
+                "entries": [
+                    {
+                        "name": "Bench Press",
+                        "muscleGroup": "chest",
+                        "sets": [{"w": 100, "r": 8, "e": 2, "done": True}],
+                    }
+                ],
+            }
+        ],
+    }
+    workouts, _ = parse_opengym_payload(payload)
+    assert workouts[0]["sets"][0]["rpe"] == 8.0
+    assert workouts[0]["sets"][0]["estimated_1rm"] == calculate_epley_1rm(100.0, 10.0)
+
+    persist_opengym_data(db_file, payload, source_label="test")
+    rir_sum = compute_rir_summary(
+        [{"id": "wk_rir_1", "date": today_str}],
+        [{"workout_id": "wk_rir_1", "rpe": 8.0, "is_warmup": 0}],
+        ref_date=date.today(),
+    )
+    assert rir_sum["avg_rir_7d"] == 2.0
+    assert rir_sum["stimulating_sets_7d"] == 1
+    assert rir_sum["zone"] == "optimal"
+
+    client = TestClient(app)
+    res = client.patch("/api/workouts/wk_rir_1/rir", json={"rir": 1})
+    assert res.status_code == 200
+    assert res.json()["rpe_avg"] == 9.0
+    detail = client.get("/api/workouts/wk_rir_1").json()
+    assert detail["sets"][0]["estimated_1rm"] == calculate_epley_1rm(100.0, 9.0)
+
+
+def test_weight_csv_import_german_format(isolated_env):
+    db_file, _ = isolated_env
+    csv_text = "Datum;Gewicht (kg);Körperfett (%)\n01.12.2026;82,4;17,2\n02.12.2026;81,9;16,9\n"
+    res = import_weight_csv(db_file, csv_text)
+    assert res["days_updated"] == 2
+    snap = build_analytics_snapshot(db_file, days=60)
+    by_date = {d["date"]: d for d in snap["health_series"]}
+    assert by_date["2026-12-01"]["weight_kg"] == 82.4
+    assert by_date["2026-12-01"]["body_fat_pct"] == 17.2
+    assert by_date["2026-12-02"]["weight_kg"] == 81.9

@@ -182,11 +182,30 @@ export interface IllnessWarningData {
   baseline_days: number;
 }
 
+export interface RirSummary {
+  avg_rir_7d: number | null;
+  avg_rir_28d: number | null;
+  stimulating_sets_7d: number;
+  failure_sets_7d: number;
+  logged_sets_7d: number;
+  total_working_sets_7d: number;
+  zone: "very_hard" | "optimal" | "moderate" | "light" | "no_data";
+  label: string;
+  advice: string;
+  distribution: {
+    rir_0: number;
+    rir_1_2: number;
+    rir_3: number;
+    rir_4_plus: number;
+  };
+}
+
 export interface DashboardOverview {
   readiness: ReadinessData;
   sleep_debt: SleepDebtData;
   illness_warning: IllnessWarningData;
   acwr: AcwrData;
+  rir_summary?: RirSummary;
   muscle_volume: MuscleVolumeItem[];
   muscle_recovery: MuscleRecoveryItem[];
   e1rm_trends: E1rmTrend[];

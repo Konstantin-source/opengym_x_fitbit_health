@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AudioRecorder from '../components/AudioRecorder.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,6 +37,98 @@ const showNewLabel = ref(false)
 const newLabelName = ref('')
 const newLabelColor = ref('#38bdf8')
 const labelPalette = ['#eab308', '#10b981', '#ec4899', '#3b82f6', '#a855f7', '#f97316', '#f59e0b', '#ef4444', '#38bdf8', '#14b8a6']
+
+// Voice & Text Todo Assistant
+const assistantText = ref('')
+const isAnalyzing = ref(false)
+const isApplying = ref(false)
+const assistantError = ref('')
+const assistantWarning = ref('')
+const proposedResult = ref(null)
+
+async function runTodoAssistant({ text = null, blob = null, duration = 0 }) {
+  isAnalyzing.value = true
+  assistantError.value = ''
+  assistantWarning.value = ''
+  try {
+    const fd = new FormData()
+    if (blob) {
+      fd.append('audio_file', blob, 'todos_cmd.webm')
+      fd.append('audio_seconds', String(duration || 0))
+    }
+    if (text) {
+      fd.append('text', text)
+    }
+    const res = await fetch('/api/kanban/assistant', { method: 'POST', body: fd })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.detail || `Fehler (${res.status})`)
+    }
+    const data = await res.json()
+    assistantWarning.value = data.warning || ''
+    proposedResult.value = {
+      transcript: data.transcript || '',
+      summary: data.summary || '',
+      actions: (data.actions || []).map((a) => ({
+        ...a,
+        selected: true,
+      })),
+    }
+    assistantText.value = ''
+  } catch (err) {
+    assistantError.value = err.message || 'Konnte Eingabe nicht analysieren.'
+  } finally {
+    isAnalyzing.value = false
+  }
+}
+
+async function submitTodoAssistantText() {
+  if (!assistantText.value.trim()) return
+  await runTodoAssistant({ text: assistantText.value.trim() })
+}
+
+async function applyProposedTodos() {
+  if (!proposedResult.value) return
+  const chosen = proposedResult.value.actions
+    .filter((a) => a.selected)
+    .map((a) => ({
+      action: a.action,
+      card_id: a.card_id || null,
+      title: (a.title || '').trim(),
+      description: a.description || '',
+      status: a.status || 'todo',
+      label_id: a.label_id ?? null,
+      reason: a.reason || '',
+    }))
+  if (!chosen.length) return
+
+  isApplying.value = true
+  assistantError.value = ''
+  try {
+    const res = await fetch('/api/kanban/apply-actions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actions: chosen }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.detail || 'Änderungen konnten nicht gespeichert werden.')
+    }
+    const result = await res.json()
+    const parts = []
+    if (result.created) parts.push(`${result.created} neu`)
+    if (result.moved) parts.push(`${result.moved} verschoben`)
+    if (result.updated) parts.push(`${result.updated} geändert`)
+    if (result.deleted) parts.push(`${result.deleted} gelöscht`)
+    showToast(`✓ Todos aktualisiert (${parts.join(', ') || 'erledigt'}).`)
+    proposedResult.value = null
+    await fetchBoard()
+  } catch (err) {
+    assistantError.value = err.message || 'Speichern fehlgeschlagen.'
+  } finally {
+    isApplying.value = false
+  }
+}
 
 // Drag & Drop state (vertical reorder + cross-column exact slot)
 const draggingCardId = ref(null)
@@ -485,6 +578,94 @@ onMounted(fetchBoard)
       <button @click="createLabel" class="px-4 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold min-h-[42px]">
         Anlegen
       </button>
+    </div>
+
+    <!-- Voice & Text Todo Assistant -->
+    <div v-if="!showArchive" class="glass-card border border-violet-500/30 rounded-3xl p-4 sm:p-5 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-black text-white">🎙️ Todos einsprechen & Status ändern</h2>
+          <p class="text-[11px] text-gray-400">
+            Z. B. „Neues Todo: Steuererklärung machen“ oder „Steuererklärung ist erledigt“ oder „Arbeite jetzt an Projekt X“.
+          </p>
+        </div>
+        <span v-if="isAnalyzing" class="text-xs text-violet-300 font-semibold animate-pulse shrink-0">Analysiere…</span>
+      </div>
+
+      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+        <AudioRecorder compact allow-upload :disabled="isAnalyzing" @audio-ready="(a) => runTodoAssistant(a)" />
+        <div class="flex-1 flex items-center gap-2">
+          <input
+            v-model="assistantText"
+            @keyup.enter="submitTodoAssistantText"
+            :disabled="isAnalyzing"
+            placeholder="Todo anlegen oder Status aktualisieren…"
+            class="flex-1 bg-gray-950 border border-gray-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-violet-400 min-h-[44px]"
+          />
+          <button
+            type="button"
+            @click="submitTodoAssistantText"
+            :disabled="isAnalyzing || !assistantText.trim()"
+            class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-cyan-500 text-white text-xs font-bold min-h-[44px] disabled:opacity-40 shrink-0"
+          >
+            ✨ Verstehen
+          </button>
+        </div>
+      </div>
+
+      <div v-if="assistantError" class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+        {{ assistantError }}
+      </div>
+      <div v-if="assistantWarning" class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+        ℹ️ {{ assistantWarning }}
+      </div>
+
+      <div v-if="proposedResult" class="p-3.5 rounded-2xl bg-gray-950/90 border border-violet-500/35 space-y-3">
+        <div class="space-y-1">
+          <p class="text-xs font-bold text-violet-200">{{ proposedResult.summary }}</p>
+          <p v-if="proposedResult.transcript" class="text-[11px] text-gray-400 italic">„{{ proposedResult.transcript }}“</p>
+        </div>
+        <div class="space-y-2">
+          <div
+            v-for="(act, idx) in proposedResult.actions"
+            :key="idx"
+            class="p-2.5 rounded-xl border transition flex flex-col sm:flex-row sm:items-center gap-2"
+            :class="act.selected ? 'bg-violet-500/10 border-violet-500/40' : 'bg-gray-900/50 border-gray-800 opacity-60'"
+          >
+            <div class="flex items-center gap-2 flex-1 min-w-0">
+              <input type="checkbox" v-model="act.selected" class="rounded text-violet-500 shrink-0" />
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0" :class="act.action === 'create' ? 'bg-emerald-500/20 text-emerald-300' : act.action === 'delete' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'">
+                {{ act.action === 'create' ? 'Neu' : act.action === 'delete' ? 'Löschen' : 'Status' }}
+              </span>
+              <input v-model="act.title" class="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-white" />
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <select v-if="act.action !== 'delete'" v-model="act.status" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-200 min-h-[34px]">
+                <option value="todo">📋 Todo</option>
+                <option value="in_progress">⚡ Progress</option>
+                <option value="done">✅ Done</option>
+              </select>
+              <select v-if="act.action !== 'delete' && labels.length" v-model="act.label_id" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-200 min-h-[34px] max-w-[120px]">
+                <option :value="null">Ohne Label</option>
+                <option v-for="lbl in labels" :key="lbl.id" :value="lbl.id">{{ lbl.name }}</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" @click="proposedResult = null" class="px-3 py-1.5 rounded-xl bg-gray-800 text-xs text-gray-300 min-h-[36px]">
+            Verwerfen
+          </button>
+          <button
+            type="button"
+            @click="applyProposedTodos"
+            :disabled="isApplying"
+            class="px-4 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold min-h-[36px] disabled:opacity-50"
+          >
+            {{ isApplying ? 'Speichere…' : '✓ Übernehmen' }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Label Filter Pills (Horizontally scrollable on mobile) -->

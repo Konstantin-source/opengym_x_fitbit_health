@@ -55,6 +55,16 @@ class NewGoalSuggestionDraft(BaseModel):
     aliases: list[str] = Field(default_factory=list)
 
 
+class KanbanActionSuggestion(BaseModel):
+    action: Literal["create", "move"] = "create"
+    card_id: Optional[int] = None
+    title: str = ""
+    description: str = ""
+    status: Literal["todo", "in_progress", "done"] = "todo"
+    label_id: Optional[int] = None
+    reason: str = ""
+
+
 class CaptureResult(BaseModel):
     transcript: str = Field(..., description="Wörtliches Transkript der Eingabe auf Deutsch")
     prose: str = Field(..., description="Saubere Tagebuch-Prosa in Ich-Form (Stufe mittel: gut lesbar, Originalton, keine neuen Fakten)")
@@ -70,6 +80,7 @@ class CaptureResult(BaseModel):
     person_connections: list[PersonConnectionDraft] = Field(default_factory=list)
     win_candidates: list[WinCandidateDraft] = Field(default_factory=list, max_length=3)
     new_goal_suggestions: list[NewGoalSuggestionDraft] = Field(default_factory=list, max_length=2)
+    kanban_actions: list[KanbanActionSuggestion] = Field(default_factory=list, max_length=6)
     followup_questions: list[str] = Field(default_factory=list, max_length=2)
 
 
@@ -102,6 +113,13 @@ REGELN FÜR ERLEDIGTE KANBAN-TICKETS:
 - Wenn für das Datum erledigte Kanban-Tickets (`done_tasks`) vorliegen, sind sie ein wichtiger, faktischer Teil der Tagesleistung!
 - Berücksichtige Titel, Beschreibung und Label beim Tagesrating (`mood`, `energy`), ordne sie bei passendem Fach/Label aktiven Zielen (`goal_logs`) zu, nenne die wichtigsten erledigten Punkte kurz in `highlights` und schlage bei größeren oder besonders wichtigen abgeschlossenen Tickets passende `win_candidates` vor.
 - Falls im Audio auf diese Aufgaben Bezug genommen wird, verbinde den Ticket-Kontext nahtlos; erfinde in `prose` aber keine Gefühle oder Details, die der Nutzer nicht selbst gesagt hat.
+
+REGELN FÜR TODOS / KANBAN-BOARD (`kanban_actions`):
+- Prüfe die offenen Kanban-Karten (`open_tasks`):
+  - Wenn der Nutzer sagt, dass er eine offene Aufgabe erledigt/abgehakt/fertiggestellt hat -> schlage `action: "move"`, `card_id: <id>`, `status: "done"`, `title: <titel>`, `label_id: <label_id>` vor.
+  - Wenn der Nutzer sagt, dass er an einer offenen Aufgabe arbeitet / angefangen hat -> `action: "move"`, `card_id: <id>`, `status: "in_progress"`.
+  - Wenn der Nutzer ausdrücklich eine neue Aufgabe / ein Todo nennt („ich muss noch…“, „Todo: …“, „auf meine Liste…“) -> schlage `action: "create"`, `status: "todo"` (oder `"in_progress"`/`"done"`, falls entsprechend gesagt), prägnanter `title` und optional passende `label_id` aus `kanban_labels` vor.
+- Schlage nur echte Todos/Statusänderungen vor, keine bloßen Beiläufigkeiten.
 
 REGELN FÜR OPENGYM-TRAININGS:
 - Wenn für das Datum Trainingsdaten aus openGym (`workouts`) vorliegen, nutze sie als faktischen Kontext: ordne passende Sport-/Gym-Ziele in `goal_logs` zu (`1` bei `count`-Zielen, oder `round(duration_min / 60 * 2) / 2` Stunden bei `hours`-Zielen, falls vorhanden), erwähne bemerkenswerte Sessions/PRs bei Bedarf kurz in `highlights`, und schlage bei echten persönlichen Bestleistungen (`prs`) einen prägnanten Sport-Win in `win_candidates` vor (`category: "Sport"`, `emoji: "🏆"`).
@@ -306,6 +324,8 @@ def _build_context_block(
     done_tasks: Optional[list[dict]] = None,
     workouts: Optional[list[dict]] = None,
     bodyweight: Optional[dict] = None,
+    open_tasks: Optional[list[dict]] = None,
+    kanban_labels: Optional[list[dict]] = None,
 ) -> str:
     goals_ctx = [
         {
@@ -357,11 +377,23 @@ def _build_context_block(
         if bodyweight
         else ""
     )
+    open_tasks_block = (
+        f"Aktuell offene Kanban-Todos (todo / in_progress):\n{json.dumps(open_tasks, ensure_ascii=False)}\n\n"
+        if open_tasks
+        else ""
+    )
+    labels_block = (
+        f"Kanban-Labels:\n{json.dumps(kanban_labels, ensure_ascii=False)}\n\n"
+        if kanban_labels
+        else ""
+    )
     return (
         f"Datum: {entry_date}\n"
         f"Aktive Ziele:\n{json.dumps(goals_ctx, ensure_ascii=False)}\n\n"
         f"Bekannte Personen:\n{json.dumps(people_ctx, ensure_ascii=False)}\n\n"
         f"{done_block}"
+        f"{open_tasks_block}"
+        f"{labels_block}"
         f"{workout_block}"
         f"{bw_block}"
         f"Letzte Tage (nur als Kontext für Anschlussfragen):\n{json.dumps(recent_titles, ensure_ascii=False)}\n"
@@ -383,6 +415,8 @@ def capture_entry(
     done_tasks: Optional[list[dict]] = None,
     workouts: Optional[list[dict]] = None,
     bodyweight: Optional[dict] = None,
+    open_tasks: Optional[list[dict]] = None,
+    kanban_labels: Optional[list[dict]] = None,
 ) -> tuple[CaptureResult, Optional[str]]:
     """
     Runs a single multimodal (or text) Gemini call to transcribe, polish prose,
@@ -390,7 +424,15 @@ def capture_entry(
     Returns (CaptureResult, warning_message).
     """
     ctx = _build_context_block(
-        entry_date, goals, people, recent_titles, done_tasks=done_tasks, workouts=workouts, bodyweight=bodyweight
+        entry_date,
+        goals,
+        people,
+        recent_titles,
+        done_tasks=done_tasks,
+        workouts=workouts,
+        bodyweight=bodyweight,
+        open_tasks=open_tasks,
+        kanban_labels=kanban_labels,
     )
     hints = ""
     if mood_hint is not None:

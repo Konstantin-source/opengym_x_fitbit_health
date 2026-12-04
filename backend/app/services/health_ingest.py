@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -942,13 +945,19 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
         (
             "weight",
             "weight",
-            [f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"'],
+            [
+                f'weight.sample_time >= "{start_iso}" AND weight.sample_time <= "{end_iso}"',
+                f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"',
+            ],
             None,
         ),
         (
             "body_fat",
             "body-fat",
-            [f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"'],
+            [
+                f'body_fat.sample_time >= "{start_iso}" AND body_fat.sample_time <= "{end_iso}"',
+                f'interval.start_time >= "{start_iso}" AND interval.start_time <= "{end_iso}"',
+            ],
             None,
         ),
     ]
@@ -989,4 +998,137 @@ async def sync_google_health(settings: Settings, days: int = 14) -> dict[str, An
         "days_updated": updated,
         "message": f"{updated} Tage aktualisiert [{diag_summary}]",
         "diagnostics": diagnostics,
+    }
+
+
+def _parse_flexible_date(raw: str) -> str | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", text):
+        return text[:10]
+    m_de = re.match(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})", text)
+    if m_de:
+        d, m, y = int(m_de.group(1)), int(m_de.group(2)), int(m_de.group(3))
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{m:02d}-{d:02d}"
+    m_us = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", text)
+    if m_us:
+        m, d, y = int(m_us.group(1)), int(m_us.group(2)), int(m_us.group(3))
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{m:02d}-{d:02d}"
+    return _extract_date(text)
+
+
+def _parse_de_float(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    cleaned = re.sub(r"[^\d,.\-]", "", str(raw).strip())
+    if not cleaned:
+        return None
+    if "," in cleaned and "." not in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    elif "," in cleaned and "." in cleaned:
+        cleaned = cleaned.replace(".", "").replace(",", ".")
+    return _to_float(cleaned)
+
+
+def _upsert_body_metrics_rows(db_path: str, rows: list[tuple[str, float | None, float | None]], source: str) -> None:
+    if not rows:
+        return
+    with get_conn(db_path) as conn:
+        for d_str, w_kg, bf_pct in rows:
+            conn.execute(
+                """
+                INSERT INTO body_metrics (date, weight_kg, body_fat_pct, source)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    weight_kg = COALESCE(excluded.weight_kg, body_metrics.weight_kg),
+                    body_fat_pct = COALESCE(excluded.body_fat_pct, body_metrics.body_fat_pct),
+                    source = excluded.source
+                """,
+                (d_str, w_kg, bf_pct, source),
+            )
+
+
+def import_weight_csv(db_path: str, csv_text: str, source: str = "weight_csv") -> dict[str, Any]:
+    """Parse Insmart/Fitbit/generic weight CSV (comma or semicolon, DE/ISO dates) and store."""
+    cleaned = (csv_text or "").lstrip("\ufeff").strip()
+    if not cleaned:
+        return {"status": "ok", "days_updated": 0, "message": "Leere CSV-Datei."}
+
+    first_line = cleaned.splitlines()[0]
+    delimiter = ";" if first_line.count(";") >= first_line.count(",") else ","
+    reader = csv.DictReader(io.StringIO(cleaned), delimiter=delimiter)
+    if not reader.fieldnames:
+        return {"status": "ok", "days_updated": 0, "message": "Keine Spaltenköpfe erkannt."}
+
+    headers_norm = {h: h.strip().lower() for h in reader.fieldnames if h}
+    date_col = next(
+        (h for h, n in headers_norm.items() if any(k in n for k in ("datum", "date", "time", "zeit", "tag"))),
+        reader.fieldnames[0],
+    )
+    weight_col = next(
+        (h for h, n in headers_norm.items() if any(k in n for k in ("gewicht", "weight", "kg", "masse"))),
+        None,
+    )
+    bf_col = next(
+        (h for h, n in headers_norm.items() if any(k in n for k in ("fett", "fat", "kfa"))),
+        None,
+    )
+    if not weight_col and not bf_col:
+        return {"status": "ok", "days_updated": 0, "message": "Keine Gewicht/KFA-Spalte erkannt."}
+
+    daily: dict[str, dict[str, Any]] = {}
+    body_rows: list[tuple[str, float | None, float | None]] = []
+    for row in reader:
+        d_str = _parse_flexible_date(str(row.get(date_col) or ""))
+        if not d_str:
+            continue
+        w_val = _parse_de_float(row.get(weight_col)) if weight_col else None
+        if w_val is not None and not (25.0 <= w_val <= 300.0):
+            w_val = None
+        bf_raw = _parse_de_float(row.get(bf_col)) if bf_col else None
+        bf_val = _normalize_body_fat(bf_raw) if bf_raw is not None else None
+        if w_val is None and bf_val is None:
+            continue
+        bucket = daily.setdefault(d_str, {})
+        if w_val is not None:
+            bucket["weight_kg"] = round(w_val, 2)
+        if bf_val is not None:
+            bucket["body_fat_pct"] = bf_val
+        body_rows.append((d_str, bucket.get("weight_kg"), bucket.get("body_fat_pct")))
+
+    updated = _upsert_health_days(db_path, daily, source=source)
+    _upsert_body_metrics_rows(db_path, body_rows, source=source)
+    return {
+        "status": "ok",
+        "days_updated": updated,
+        "message": f"{updated} Tage aus CSV importiert.",
+    }
+
+
+def upsert_single_weight_entry(
+    db_path: str,
+    date_str: str,
+    weight_kg: float,
+    body_fat_pct: float | None = None,
+) -> dict[str, Any]:
+    """Insert or update a single manual weight / body-fat measurement."""
+    d_norm = _parse_flexible_date(date_str)
+    if not d_norm:
+        raise ValueError("Ungültiges Datum (erwartet YYYY-MM-DD).")
+    w_clean = round(float(weight_kg), 2)
+    bf_clean = _normalize_body_fat(body_fat_pct) if body_fat_pct is not None else None
+    bucket: dict[str, Any] = {"weight_kg": w_clean}
+    if bf_clean is not None:
+        bucket["body_fat_pct"] = bf_clean
+    _upsert_health_days(db_path, {d_norm: bucket}, source="manual_weight")
+    _upsert_body_metrics_rows(db_path, [(d_norm, w_clean, bf_clean)], source="manual_weight")
+    return {
+        "status": "ok",
+        "date": d_norm,
+        "weight_kg": w_clean,
+        "body_fat_pct": bf_clean,
+        "message": f"{d_norm}: {w_clean} kg gespeichert.",
     }

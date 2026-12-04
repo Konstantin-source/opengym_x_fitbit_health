@@ -181,7 +181,7 @@ export const App: React.FC = () => {
                   seeding={seeding}
                 />
               )}
-              {tab === "training" && <TrainingView data={data} />}
+              {tab === "training" && <TrainingView data={data} onRefresh={() => loadData(days)} />}
               {tab === "health" && <HealthView data={data} days={days} onDaysChange={setDays} />}
               {tab === "coach" && (
                 <CoachView

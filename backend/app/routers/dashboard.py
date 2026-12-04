@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from app.database import get_conn, json_loads_safe
 from app.services.demo_seed import clear_all_data, seed_demo_data
+from app.services.opengym_sync import calculate_epley_1rm
 from app.services.science_engine import build_analytics_snapshot, build_daily_history
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -101,6 +102,83 @@ def get_workout_detail(
             ).fetchall()
         ]
     return {"workout": dict(w_row), "sets": sets}
+
+
+class RirUpdate(BaseModel):
+    rir: float | None = Field(default=None, ge=0.0, le=5.0)
+
+
+def _recalc_workout_effort(conn: Any, workout_id: str) -> dict[str, Any]:
+    w_row = conn.execute("SELECT duration_min FROM workouts WHERE id = ?", (workout_id,)).fetchone()
+    if not w_row:
+        raise HTTPException(status_code=404, detail="Workout nicht gefunden")
+    rpe_rows = conn.execute(
+        "SELECT rpe FROM workout_sets WHERE workout_id = ? AND is_warmup = 0 AND rpe IS NOT NULL",
+        (workout_id,),
+    ).fetchall()
+    rpes = [float(r["rpe"]) for r in rpe_rows]
+    rpe_avg = round(sum(rpes) / len(rpes), 2) if rpes else None
+    dur = float(w_row["duration_min"] or 45.0)
+    session_load = round(dur * (rpe_avg if rpe_avg is not None else 6.5), 1)
+    conn.execute(
+        "UPDATE workouts SET rpe_avg = ?, session_load = ? WHERE id = ?",
+        (rpe_avg, session_load, workout_id),
+    )
+    return {"workout_id": workout_id, "rpe_avg": rpe_avg, "session_load": session_load}
+
+
+@router.patch("/workouts/{workout_id}/sets/{set_id}/rir")
+def update_set_rir(
+    workout_id: str,
+    set_id: int,
+    body: RirUpdate,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Tag or clear RIR (0..5) on a single working set and update e1RM + workout load."""
+    with get_conn(settings.db_path) as conn:
+        s_row = conn.execute(
+            "SELECT id, reps, weight_kg, is_warmup FROM workout_sets WHERE id = ? AND workout_id = ?",
+            (set_id, workout_id),
+        ).fetchone()
+        if not s_row:
+            raise HTTPException(status_code=404, detail="Satz nicht gefunden")
+        rpe_val = round(10.0 - body.rir, 1) if body.rir is not None else None
+        eff_reps = float(s_row["reps"] or 0.0) + (body.rir if body.rir is not None else 0.0)
+        e1rm = 0.0 if s_row["is_warmup"] else calculate_epley_1rm(float(s_row["weight_kg"] or 0.0), eff_reps)
+        conn.execute(
+            "UPDATE workout_sets SET rpe = ?, estimated_1rm = ? WHERE id = ?",
+            (rpe_val, e1rm, set_id),
+        )
+        summary = _recalc_workout_effort(conn, workout_id)
+    return {**summary, "set_id": set_id, "rir": body.rir, "rpe": rpe_val, "estimated_1rm": e1rm}
+
+
+@router.patch("/workouts/{workout_id}/rir")
+def update_workout_rir(
+    workout_id: str,
+    body: RirUpdate,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    """Tag or clear uniform RIR (0..5) across all working sets of a workout."""
+    with get_conn(settings.db_path) as conn:
+        s_rows = conn.execute(
+            "SELECT id, reps, weight_kg FROM workout_sets WHERE workout_id = ? AND is_warmup = 0",
+            (workout_id,),
+        ).fetchall()
+        if not s_rows:
+            w_exists = conn.execute("SELECT id FROM workouts WHERE id = ?", (workout_id,)).fetchone()
+            if not w_exists:
+                raise HTTPException(status_code=404, detail="Workout nicht gefunden")
+        rpe_val = round(10.0 - body.rir, 1) if body.rir is not None else None
+        for s in s_rows:
+            eff_reps = float(s["reps"] or 0.0) + (body.rir if body.rir is not None else 0.0)
+            e1rm = calculate_epley_1rm(float(s["weight_kg"] or 0.0), eff_reps)
+            conn.execute(
+                "UPDATE workout_sets SET rpe = ?, estimated_1rm = ? WHERE id = ?",
+                (rpe_val, e1rm, s["id"]),
+            )
+        summary = _recalc_workout_effort(conn, workout_id)
+    return {**summary, "rir": body.rir, "rpe": rpe_val}
 
 
 @router.get("/profile")

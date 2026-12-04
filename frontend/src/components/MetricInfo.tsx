@@ -10,7 +10,8 @@ export type MetricDocKey =
   | "strain"
   | "mev_mrv"
   | "muscle_recovery"
-  | "e1rm";
+  | "e1rm"
+  | "rir";
 
 const METRIC_DOCS: Record<
   MetricDocKey,
@@ -110,10 +111,22 @@ const METRIC_DOCS: Record<
   },
   e1rm: {
     title: "e1RM — Geschätztes 1-Rep-Max (Epley)",
-    formula: "Gewicht × (1 + Wiederholungen ÷ 30)",
+    formula: "Gewicht × (1 + (Wiederholungen + RIR) ÷ 30)",
     summary:
-      "Macht verschiedene Wiederholungsbereiche (z. B. 80 kg × 8 vs. 85 kg × 6) direkt vergleichbar und erkennt automatisch Plateaus oder neue Personal Records (PR).",
+      "Macht verschiedene Wiederholungsbereiche (z. B. 80 kg × 8 vs. 85 kg × 6) direkt vergleichbar und berücksichtigt bei getaggtem RIR auch deine Reserve im Satz.",
     zones: ["Vergleicht deine letzte Einheit mit dem Durchschnitt der vorherigen 3 Einheiten."],
+  },
+  rir: {
+    title: "RIR — Reps in Reserve (Wiederholungen im Tank)",
+    formula: "RIR = 10 − RPE (automatisch aus OpenGym Effort oder direkt pro Satz/Workout taggbar)",
+    summary:
+      "Misst, wie nah du am Muskelversagen trainierst. Für Hypertrophie liefern Sätze mit 0–3 RIR den größten Wachstumsreiz bei kontrollierbarer ZNS-Ermüdung.",
+    zones: [
+      "0 RIR: Muskelversagen (maximaler Reiz, hohe Ermüdung)",
+      "1–2 RIR: Hypertrophie-Sweet-Spot (optimal für Progression)",
+      "3 RIR: Sauberer Reiz bei geringer Ermüdung",
+      "4+ RIR: Locker / Technik / Aufwärm-nah",
+    ],
   },
 };
 

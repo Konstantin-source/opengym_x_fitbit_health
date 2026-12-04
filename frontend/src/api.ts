@@ -26,6 +26,18 @@ export const api = {
   getDailyHistory: (days = 30) => request<DailyHistoryResponse>(`/api/dashboard/history?days=${days}`),
 
   getWorkoutDetail: (id: string) => request<{ workout: any; sets: any[] }>(`/api/workouts/${encodeURIComponent(id)}`),
+  updateWorkoutRir: (workoutId: string, rir: number | null) =>
+    request<any>(`/api/workouts/${encodeURIComponent(workoutId)}/rir`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rir }),
+    }),
+  updateSetRir: (workoutId: string, setId: number, rir: number | null) =>
+    request<any>(`/api/workouts/${encodeURIComponent(workoutId)}/sets/${setId}/rir`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rir }),
+    }),
 
   seedDemo: () => request<{ status: string; workouts_synced: number; health_days_seeded: number }>("/api/demo/seed", { method: "POST" }),
   clearDemo: () => request<{ status: string }>("/api/demo/clear", { method: "POST" }),
@@ -41,6 +53,17 @@ export const api = {
     fd.append("file", file);
     return request<any>("/api/sync/health/import", { method: "POST", body: fd });
   },
+  uploadWeightFile: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<any>("/api/sync/weight/import", { method: "POST", body: fd });
+  },
+  addWeightEntry: (payload: { date: string; weight_kg: number; body_fat_pct?: number | null }) =>
+    request<any>("/api/sync/weight/entry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   getSyncStatus: () => request<any>("/api/sync/status"),
   getDiagnostics: (liveGoogle = true) => request<any>(`/api/sync/diagnostics?live_google=${liveGoogle}`),
   getGoogleAuthUrl: () => request<{ url: string }>("/api/sync/google/auth-url"),

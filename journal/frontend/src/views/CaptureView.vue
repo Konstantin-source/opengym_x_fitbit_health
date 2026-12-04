@@ -116,6 +116,7 @@ const allPeople = ref([])
 const acceptedWinIdx = ref({})
 const winPhotoFiles = ref({})
 const acceptedNewGoalIdx = ref({})
+const acceptedKanbanIdx = ref({})
 
 // Follow-up state
 const followupAnswer = ref('')
@@ -230,6 +231,11 @@ function initDraftSelections(draftObj) {
     goalSel[idx] = true
   })
   acceptedNewGoalIdx.value = goalSel
+  const kanbanSel = {}
+  ;(d?.kanban_actions || []).forEach((_, idx) => {
+    kanbanSel[idx] = true
+  })
+  acceptedKanbanIdx.value = kanbanSel
 }
 
 function openPendingReview() {
@@ -590,6 +596,7 @@ async function confirmEntry() {
       person_connections: draft.value.person_connections || [],
       accepted_wins: acceptedWins,
       accepted_new_goals: acceptedNewGoals,
+      kanban_actions: (draft.value.kanban_actions || []).filter((_, idx) => acceptedKanbanIdx.value[idx]),
     }
 
     const res = await fetch(`/api/entries/${entryDate.value}/confirm`, {
@@ -1367,6 +1374,36 @@ onUnmounted(() => {
                 <option>Sport</option><option>Karriere</option><option>Uni</option><option>Sozial</option><option>Projekt</option><option>Gesundheit</option><option>Persönlich</option>
               </select>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Proposed Kanban Todo Actions -->
+      <div v-if="draft.kanban_actions?.length" class="space-y-2.5">
+        <span class="text-xs font-bold uppercase tracking-wider text-violet-300">🗂️ Erkannte Todos & Status-Updates</span>
+        <div class="space-y-2">
+          <div
+            v-for="(ka, idx) in draft.kanban_actions"
+            :key="idx"
+            class="p-3 rounded-2xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            :class="acceptedKanbanIdx[idx] ? 'bg-violet-500/10 border-violet-500/40' : 'bg-gray-950 border-gray-800 opacity-60'"
+          >
+            <div class="flex items-center gap-2 flex-1 min-w-0">
+              <input v-model="ka.title" placeholder="Todo-Titel…" class="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white" />
+              <select v-model="ka.status" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1.5 text-xs text-gray-200 shrink-0">
+                <option value="todo">📋 Todo</option>
+                <option value="in_progress">⚡ Progress</option>
+                <option value="done">✅ Done</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              @click="acceptedKanbanIdx[idx] = !acceptedKanbanIdx[idx]"
+              class="px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 min-h-[36px]"
+              :class="acceptedKanbanIdx[idx] ? 'bg-violet-500 text-white' : 'bg-gray-800 text-gray-300'"
+            >
+              {{ acceptedKanbanIdx[idx] ? '🗂️ Übernehmen' : 'Ignorieren' }}
+            </button>
           </div>
         </div>
       </div>

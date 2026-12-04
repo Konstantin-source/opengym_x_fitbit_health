@@ -273,6 +273,95 @@ def compute_acwr_and_monotony(
     }
 
 
+def compute_rir_summary(
+    workouts: list[dict[str, Any]],
+    sets_rows: list[dict[str, Any]],
+    ref_date: date | None = None,
+) -> dict[str, Any]:
+    """Summarize training proximity-to-failure (RIR = 10 - RPE) over 7d and 28d."""
+    today = ref_date or date.today()
+    workout_dates = {w["id"]: str(w["date"])[:10] for w in workouts}
+
+    rirs_7d: list[float] = []
+    rirs_28d: list[float] = []
+    total_working_7d = 0
+    dist = {"rir_0": 0, "rir_1_2": 0, "rir_3": 0, "rir_4_plus": 0}
+
+    for s in sets_rows:
+        if s.get("is_warmup"):
+            continue
+        d_str = workout_dates.get(s.get("workout_id"))
+        if not d_str:
+            continue
+        try:
+            delta_days = (today - date.fromisoformat(d_str)).days
+        except ValueError:
+            continue
+        if delta_days < 0 or delta_days > 27:
+            continue
+
+        if delta_days <= 6:
+            total_working_7d += 1
+
+        rpe = s.get("rpe")
+        if rpe is None:
+            continue
+        rpe_f = float(rpe)
+        if not (5.0 <= rpe_f <= 10.0):
+            continue
+        rir = round(max(0.0, min(5.0, 10.0 - rpe_f)), 1)
+        rirs_28d.append(rir)
+        if delta_days <= 6:
+            rirs_7d.append(rir)
+            if rir <= 0.5:
+                dist["rir_0"] += 1
+            elif rir <= 2.5:
+                dist["rir_1_2"] += 1
+            elif rir <= 3.5:
+                dist["rir_3"] += 1
+            else:
+                dist["rir_4_plus"] += 1
+
+    avg_7d = round(sum(rirs_7d) / len(rirs_7d), 1) if rirs_7d else None
+    avg_28d = round(sum(rirs_28d) / len(rirs_28d), 1) if rirs_28d else None
+    stimulating_7d = dist["rir_0"] + dist["rir_1_2"] + dist["rir_3"]
+    failure_7d = dist["rir_0"]
+
+    if avg_7d is None:
+        zone = "no_data"
+        label = "Noch keine RIR-Daten"
+        advice = "Tippe unten bei einem Workout auf einen Satz oder setze direkt eine RIR (0–4) für genauere Intensitäts- & e1RM-Analysen."
+    elif avg_7d < 0.8:
+        zone = "very_hard"
+        label = "Sehr nah am Versagen"
+        advice = "Viele Sätze bis 0 RIR — perfekt für Endspurt, aber ZNS-Ermüdung und Erholung im Blick behalten."
+    elif avg_7d <= 2.5:
+        zone = "optimal"
+        label = "Hypertrophie-Sweet-Spot"
+        advice = "Ø 1–2,5 RIR: maximaler Wachstumsreiz bei kontrollierter Ermüdung."
+    elif avg_7d <= 3.5:
+        zone = "moderate"
+        label = "Moderat / Technik-Fokus"
+        advice = "Sauberer Reiz (RIR 3) — ideal für hohe Trainingsfrequenz oder Deload-Übergang."
+    else:
+        zone = "light"
+        label = "Sehr locker (> 3,5 RIR)"
+        advice = "Noch viel Luft im Tank — bei guter Readiness ruhig 1–2 Wiederholungen näher ans Versagen gehen."
+
+    return {
+        "avg_rir_7d": avg_7d,
+        "avg_rir_28d": avg_28d,
+        "stimulating_sets_7d": stimulating_7d,
+        "failure_sets_7d": failure_7d,
+        "logged_sets_7d": len(rirs_7d),
+        "total_working_sets_7d": total_working_7d,
+        "zone": zone,
+        "label": label,
+        "advice": advice,
+        "distribution": dist,
+    }
+
+
 def _parse_workout_end_ts(w: dict[str, Any]) -> datetime | None:
     """Resolve workout completion timestamp from started_at + duration_min, or date fallback."""
     d_str = str(w.get("date") or "")[:10]
@@ -320,10 +409,10 @@ def compute_muscle_volume_and_recovery(
             workout_end_ts[w["id"]] = end_ts
 
     weekly_sets: dict[str, int] = defaultdict(int)
-    last_trained: dict[str, tuple[datetime, int]] = {}
+    last_trained: dict[str, tuple[datetime, float]] = {}
 
-    # Aggregate sets per workout & muscle
-    per_workout_muscle: dict[tuple[str, str], int] = defaultdict(int)
+    # Aggregate sets per workout & muscle (recovery fatigue lightly weighted by RIR if logged)
+    per_workout_muscle: dict[tuple[str, str], float] = defaultdict(float)
     for s in sets_rows:
         if s.get("is_warmup"):
             continue
@@ -341,7 +430,15 @@ def compute_muscle_volume_and_recovery(
 
         if (today - d).days <= 6:
             weekly_sets[mg] += 1
-        per_workout_muscle[(w_id, mg)] += 1
+        fatigue_weight = 1.0
+        rpe_val = s.get("rpe")
+        if rpe_val is not None and 5.0 <= float(rpe_val) <= 10.0:
+            rir_val = 10.0 - float(rpe_val)
+            if rir_val <= 1.0:
+                fatigue_weight = 1.15
+            elif rir_val >= 4.0:
+                fatigue_weight = 0.80
+        per_workout_muscle[(w_id, mg)] += fatigue_weight
 
     for (w_id, mg), cnt in per_workout_muscle.items():
         end_ts = workout_end_ts.get(w_id)
@@ -919,6 +1016,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         sore_muscles=active_checkin.get("sore_muscles") if active_checkin else [],
     )
     e1rm_trends = compute_exercise_e1rm_trends(workouts, sets_rows)
+    rir_summary = compute_rir_summary(workouts, sets_rows)
     correlations = compute_personal_correlations(health_rows[-days:], workouts)
 
     return {
@@ -926,6 +1024,7 @@ def build_analytics_snapshot(db_path: str, days: int = 60) -> dict[str, Any]:
         "sleep_debt": sleep_debt,
         "illness_warning": illness_warning,
         "acwr": acwr,
+        "rir_summary": rir_summary,
         "muscle_volume": volume_report,
         "muscle_recovery": recovery_report,
         "e1rm_trends": e1rm_trends,

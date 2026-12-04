@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Bug, Check, Copy, Database, Link2, RefreshCw, Smartphone, Trash2, Upload } from "lucide-react";
+import { Bug, Check, Copy, Database, Link2, RefreshCw, Scale, Smartphone, Trash2, Upload } from "lucide-react";
 import { api } from "../api";
 import type { DashboardOverview, UserProfile } from "../types";
 
@@ -17,6 +17,9 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh }) => {
   const [diagData, setDiagData] = useState<any>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const [weightDate, setWeightDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [weightKg, setWeightKg] = useState("");
+  const [bodyFatPct, setBodyFatPct] = useState("");
 
   useEffect(() => {
     setProfile(data.profile);
@@ -59,6 +62,26 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh }) => {
     if (!file) return;
     await runAction(() => api.uploadHealthJson(file), "Gesundheits-JSON importiert");
     e.target.value = "";
+  };
+
+  const handleWeightUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await runAction(() => api.uploadWeightFile(file), "Gewichts-Historie importiert");
+    e.target.value = "";
+  };
+
+  const handleManualWeight = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const kg = Number(weightKg.replace(",", "."));
+    if (!kg || kg < 25) return;
+    const bfRaw = bodyFatPct.trim() ? Number(bodyFatPct.replace(",", ".")) : null;
+    await runAction(
+      () => api.addWeightEntry({ date: weightDate, weight_kg: kg, body_fat_pct: bfRaw }),
+      "Messung gespeichert"
+    );
+    setWeightKg("");
+    setBodyFatPct("");
   };
 
   const handleGoogleConnect = async () => {
@@ -197,6 +220,55 @@ export const SettingsView: React.FC<Props> = ({ data, onRefresh }) => {
               <Trash2 className="w-3.5 h-3.5" />
               Datenbank leeren
             </button>
+          </div>
+
+          <hr className="border-slate-800 my-2" />
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Scale className="w-3.5 h-3.5 text-cyan-400" />
+              Insmart Waage &amp; Gewichts-Historie
+            </h4>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Insmart schreibt nur <b>neue</b> Messungen in Health Connect. Alte Werte kannst du hier per CSV/JSON hochladen oder manuell nachtragen.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <label className="rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 px-3 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                CSV / JSON Historie importieren
+                <input type="file" accept=".csv,.json,text/csv,application/json" onChange={handleWeightUpload} className="hidden" />
+              </label>
+            </div>
+            <form onSubmit={handleManualWeight} className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1">
+              <input
+                type="date"
+                value={weightDate}
+                onChange={(e) => setWeightDate(e.target.value)}
+                className="rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-white"
+              />
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="Gewicht (kg)"
+                value={weightKg}
+                onChange={(e) => setWeightKg(e.target.value)}
+                className="rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-white"
+              />
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="KFA % (opt.)"
+                value={bodyFatPct}
+                onChange={(e) => setBodyFatPct(e.target.value)}
+                className="rounded-xl bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-white"
+              />
+              <button
+                type="submit"
+                disabled={busy || !weightKg.trim()}
+                className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 cursor-pointer disabled:opacity-40"
+              >
+                Speichern
+              </button>
+            </form>
           </div>
         </div>
 

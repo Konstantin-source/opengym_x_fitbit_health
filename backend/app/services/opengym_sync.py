@@ -423,6 +423,7 @@ def parse_opengym_payload(
 
     unit_lb = isinstance(payload, dict) and str(payload.get("unit") or "").lower() == "lb"
     lb_factor = 0.45359237 if unit_lb else 1.0
+    effort_mode = str(payload.get("effort") or "").lower() if isinstance(payload, dict) else ""
 
     raw_workouts = _extract_workouts_list(payload)
     body_logs = _extract_body_logs(payload, unit_lb=unit_lb) if isinstance(payload, dict) else []
@@ -507,6 +508,13 @@ def parse_opengym_payload(
                 rir_val = _to_float(s_dict.get("rir") if s_dict.get("rir") is not None else s_dict.get("RIR"), -1.0)
                 if 0 <= rir_val <= 6:
                     rpe_val = round(max(5.0, min(10.0, 10.0 - rir_val)), 1)
+            if rpe_val is None and s_dict.get("e") is not None:
+                e_val = _to_float(s_dict.get("e"), -1.0)
+                if effort_mode == "rir" or 0 <= e_val <= 5:
+                    if 0 <= e_val <= 6:
+                        rpe_val = round(max(5.0, min(10.0, 10.0 - e_val)), 1)
+                elif 5.0 <= e_val <= 10.0:
+                    rpe_val = round(e_val, 1)
             if rpe_val is not None and rpe_val <= 0:
                 rpe_val = None
             set_type = str(s_dict.get("type") or s_dict.get("kind") or "").lower()
@@ -514,6 +522,10 @@ def parse_opengym_payload(
 
             if reps <= 0 and weight_kg <= 0:
                 return
+            effective_reps = reps
+            if not is_warmup and rpe_val is not None and 5.0 <= rpe_val <= 10.0:
+                rir_adj = max(0.0, min(5.0, 10.0 - rpe_val))
+                effective_reps = reps + rir_adj
             sets_out.append(
                 {
                     "exercise_id": ex_id_val or None,
@@ -524,7 +536,7 @@ def parse_opengym_payload(
                     "weight_kg": weight_kg,
                     "rpe": rpe_val,
                     "is_warmup": is_warmup,
-                    "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, reps),
+                    "estimated_1rm": 0.0 if is_warmup else calculate_epley_1rm(weight_kg, effective_reps),
                 }
             )
 

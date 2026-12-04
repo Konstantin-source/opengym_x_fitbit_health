@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 CategoryLiteral = Literal["Sport", "Karriere", "Uni", "Sozial", "Persönlich", "Projekt", "Gesundheit"]
 WinColorLiteral = Literal["amber", "emerald", "sky", "rose", "violet", "slate"]
+KanbanStatusLiteral = Literal["todo", "in_progress", "done"]
 
 
 # --- Schemas for Voice/Text Goal Assistant ---
@@ -61,6 +62,24 @@ class WinCommandResult(BaseModel):
     actions: list[WinActionDraft] = Field(default_factory=list, max_length=8)
 
 
+# --- Schemas for Voice/Text Kanban Todo Assistant ---
+
+class KanbanActionDraft(BaseModel):
+    action: Literal["create", "move", "update", "delete"] = "create"
+    card_id: Optional[int] = None
+    title: str = ""
+    description: str = ""
+    status: KanbanStatusLiteral = "todo"
+    label_id: Optional[int] = None
+    reason: str = Field(default="", description="Kurze verständliche Zusammenfassung der Aktion auf Deutsch")
+
+
+class KanbanCommandResult(BaseModel):
+    transcript: str = Field(..., description="Wörtliches Transkript der Spracheingabe oder bereinigter Eingabetext")
+    summary: str = Field(..., description="Kurze, freundliche Zusammenfassung auf Deutsch, was erkannt wurde")
+    actions: list[KanbanActionDraft] = Field(default_factory=list, max_length=10)
+
+
 GOAL_ASSISTANT_PROMPT = """
 Du bist der Ziel-Assistent in 'Journal', einem persönlichen Lebens-Tagebuch auf Deutsch.
 Der Nutzer spricht oder tippt ein, welche Ziele er neu anlegen, ändern, archivieren, reaktivieren oder löschen möchte.
@@ -90,6 +109,21 @@ REGELN:
   - `delete`: Bestehenden Win von der Pinnwand löschen (setze `win_id` und `title`).
 - Mehrere Wins oder Änderungen in einer Sprachnotiz sind ausdrücklich erlaubt -> erstelle für jeden Win eine eigene Aktion in `actions`.
 - Kein Coaching-Sprech, keine erfundenen Details!
+"""
+
+KANBAN_ASSISTANT_PROMPT = """
+Du bist der Todo- & Kanban-Assistent in 'PulseJournal' auf Deutsch.
+Der Nutzer spricht oder tippt ein, welche Aufgaben (Todos) er neu anlegen, in einen anderen Status verschieben ('todo' | 'in_progress' | 'done'), umbenennen oder löschen möchte.
+
+REGELN:
+- Transkribiere bei Audio die Eingabe sauber als `transcript`.
+- Prüfe immer zuerst die Liste der bestehenden Karten (`cards`), ob bereits eine passende Karte existiert:
+  - `move`: Wenn eine bestehende Karte erledigt wurde ("habe X erledigt / abgehakt / fertig"), setze `card_id` auf deren exakte ID, `status: "done"` und übernehme `title` & `label_id`! Wenn der Nutzer an etwas arbeitet ("bin an X dran / arbeite an X / in progress"), setze `status: "in_progress"`. Wenn etwas wieder offen ist, `status: "todo"`.
+  - `create`: Wenn eine neue Aufgabe genannt wird ("ich muss noch...", "auf die Liste...", "Todo: ..."), erstelle eine neue Karte mit prägnantem `title` (max. 8 Wörter), optional kurzer `description`, passender `label_id` aus `labels` (falls thematisch passend) und `status` (Standard `'todo'`, oder `'in_progress'`/`'done'`, falls direkt so gesagt).
+  - `update`: Wenn Titel, Beschreibung oder Label einer bestehenden Karte angepasst werden sollen (`card_id` setzen).
+  - `delete`: Nur wenn der Nutzer ausdrücklich sagt, dass ein Todo gelöscht / entfernt werden soll (`card_id` setzen).
+- Mehrere Todos oder Statusänderungen in einer einzigen Sprachnotiz sind ausdrücklich erlaubt -> erstelle für jede Aufgabe eine eigene Aktion in `actions`.
+- Erfinde keine Aufgaben, die nicht gesagt wurden.
 """
 
 
@@ -515,3 +549,161 @@ def parse_win_command(
         if audio_bytes and not text:
             raise RuntimeError(f"Audio-Analyse fehlgeschlagen: {e}")
         return _fallback_win_command(text or "", wins, goals, people), f"Fallback aktiv: {e}"
+
+
+def _find_matching_card(lower: str, cards: list[dict]) -> Optional[dict]:
+    best: Optional[dict] = None
+    best_score = 0
+    for c in cards:
+        title = (c.get("title") or "").strip().lower()
+        if not title:
+            continue
+        if title in lower and len(title) > best_score:
+            best = c
+            best_score = len(title)
+            continue
+        words = [w for w in re.findall(r"[A-Za-zÄÖÜäöüß0-9]{4,}", title)]
+        hits = sum(1 for w in words if w in lower)
+        if words and hits >= max(1, (len(words) + 1) // 2) and hits * 10 > best_score:
+            best = c
+            best_score = hits * 10
+    return best
+
+
+def _fallback_kanban_command(text: str, cards: list[dict], labels: list[dict]) -> KanbanCommandResult:
+    clean = (text or "").strip()
+    lower = clean.lower()
+    matched = _find_matching_card(lower, cards)
+    default_label_id = labels[0]["id"] if labels else None
+
+    if matched and any(k in lower for k in ("lösch", "entfern")):
+        return KanbanCommandResult(
+            transcript=clean,
+            summary=f"Todo „{matched['title']}“ zum Löschen vorgemerkt.",
+            actions=[
+                KanbanActionDraft(
+                    action="delete",
+                    card_id=matched["id"],
+                    title=matched["title"],
+                    status=matched.get("status", "todo"),
+                    label_id=matched.get("label_id"),
+                    reason="Todo löschen",
+                )
+            ],
+        )
+
+    if matched and any(k in lower for k in ("erledig", "fertig", "abgehak", "geschafft", "done")):
+        return KanbanCommandResult(
+            transcript=clean,
+            summary=f"Todo „{matched['title']}“ wird auf Done verschoben.",
+            actions=[
+                KanbanActionDraft(
+                    action="move",
+                    card_id=matched["id"],
+                    title=matched["title"],
+                    status="done",
+                    label_id=matched.get("label_id"),
+                    reason="Als erledigt markieren (Done)",
+                )
+            ],
+        )
+
+    if matched and any(k in lower for k in ("arbeit", "dran", "angefang", "progress", "begonnen")):
+        return KanbanCommandResult(
+            transcript=clean,
+            summary=f"Todo „{matched['title']}“ wird auf In Progress verschoben.",
+            actions=[
+                KanbanActionDraft(
+                    action="move",
+                    card_id=matched["id"],
+                    title=matched["title"],
+                    status="in_progress",
+                    label_id=matched.get("label_id"),
+                    reason="Auf In Progress setzen",
+                )
+            ],
+        )
+
+    title = re.sub(
+        r"^(?:neues?\s+todo\s*:?\s*|todo\s*:?\s*|aufgabe\s*:?\s*|ich\s+muss\s+(?:noch\s+)?)",
+        "",
+        clean,
+        flags=re.IGNORECASE,
+    ).strip(" .!")
+    if len(title) > 70:
+        title = title[:70].rsplit(" ", 1)[0]
+    title = title or "Neues Todo"
+    return KanbanCommandResult(
+        transcript=clean,
+        summary=f"Neues Todo „{title}“ erkannt.",
+        actions=[
+            KanbanActionDraft(
+                action="create",
+                title=title,
+                status="todo",
+                label_id=default_label_id,
+                reason="Neues Todo anlegen",
+            )
+        ],
+    )
+
+
+def parse_kanban_command(
+    cards: list[dict],
+    labels: list[dict],
+    session: Any,
+    text: Optional[str] = None,
+    audio_bytes: Optional[bytes] = None,
+    audio_mime: str = "audio/webm",
+    audio_seconds: float = 0.0,
+) -> tuple[KanbanCommandResult, Optional[str]]:
+    if not is_gemini_available():
+        if audio_bytes and not text:
+            raise RuntimeError("Audio-Verarbeitung benötigt einen konfigurierten GEMINI_API_KEY.")
+        return _fallback_kanban_command(text or "", cards, labels), "Offline-Modus (kein Gemini API-Key)"
+
+    compact_cards = [
+        {
+            "id": c["id"],
+            "title": c["title"],
+            "status": c["status"],
+            "label_id": c.get("label_id"),
+            "label_name": c.get("label_name"),
+        }
+        for c in cards[:60]
+    ]
+    compact_labels = [{"id": l["id"], "name": l["name"]} for l in labels]
+    ctx = (
+        f"Heutiges Datum: {date.today().isoformat()}\n"
+        f"Verfügbare Labels:\n{json.dumps(compact_labels, ensure_ascii=False)}\n\n"
+        f"Bestehende Kanban-Karten:\n{json.dumps(compact_cards, ensure_ascii=False)}\n"
+    )
+    try:
+        if audio_bytes:
+            prompt: Any = [
+                f"{ctx}\nAnalysiere diese Sprachnotiz und leite alle gewünschten Todo-/Kanban-Aktionen (create, move, update, delete) ab.",
+                make_audio_part(audio_bytes, audio_mime),
+            ]
+        else:
+            prompt = f"{ctx}\nNutzereingabe:\n\"\"\"\n{text or ''}\n\"\"\""
+
+        res = generate_structured(
+            prompt=prompt,
+            schema_cls=KanbanCommandResult,
+            system_instruction=KANBAN_ASSISTANT_PROMPT,
+            temperature=0.2,
+            model=settings.GEMINI_MODEL,
+            session=session,
+            purpose="kanban_manage",
+            audio_seconds=audio_seconds,
+        )
+        return res, None
+    except BudgetExceededError as be:
+        if audio_bytes and not text:
+            raise
+        return _fallback_kanban_command(text or "", cards, labels), str(be)
+    except Exception as e:
+        logger.warning("Gemini kanban assistant failed: %s", e)
+        if audio_bytes and not text:
+            raise RuntimeError(f"Audio-Analyse fehlgeschlagen: {e}")
+        return _fallback_kanban_command(text or "", cards, labels), f"Fallback aktiv: {e}"
