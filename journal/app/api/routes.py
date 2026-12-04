@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import calendar
 from datetime import date, datetime, timezone
 import json
@@ -7,7 +9,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -27,7 +29,8 @@ from app.coaching.review import (
     get_or_generate_week_review,
 )
 from app.db.database import engine, get_session
-from app.llm import BudgetExceededError, get_monthly_usage
+from app.llm import BudgetExceededError, check_budget, get_gemini_client, get_monthly_usage, types
+from app.models.schemas import AiUsageEntity
 from app.media import (
     compress_audio_clip,
     delete_media_file,
@@ -2880,3 +2883,166 @@ def get_opengym_workouts(
 @router.get("/opengym/summary")
 def get_opengym_summary():
     return opengym.get_overall_summary()
+
+
+# --- 9. Gemini Live Real-Time Voice Coach ---
+
+@router.websocket("/live/ws")
+async def live_coach_ws(websocket: WebSocket, entry_date: Optional[str] = None):
+    """Bidirectional WebSocket relay between browser PCM audio and Gemini Live API."""
+    await websocket.accept()
+    target_date = entry_date or date.today().isoformat()
+
+    with Session(engine) as session:
+        try:
+            check_budget(session, "live_coach")
+        except BudgetExceededError as be:
+            await websocket.send_json({"type": "error", "message": str(be)})
+            await websocket.close(code=1008)
+            return
+
+        client = get_gemini_client()
+        if client is None or types is None:
+            await websocket.send_json({"type": "error", "message": "GEMINI_API_KEY ist nicht konfiguriert."})
+            await websocket.close(code=1008)
+            return
+
+        goals = [g.title for g in session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all()]
+        open_tasks, _ = _load_open_kanban_tasks_and_labels(session)
+        todo_titles = [t["title"] for t in open_tasks[:10]]
+        recent_entries = [
+            f"{e.entry_date}: {e.title}"
+            for e in sorted(
+                session.exec(select(EntryEntity).where(EntryEntity.status == "confirmed")).all(),
+                key=lambda x: x.entry_date,
+                reverse=True,
+            )[:5]
+        ]
+
+    workouts = opengym.get_workouts_for_date(target_date)
+    workout_note = ", ".join(w.get("name", "Training") for w in workouts) if workouts else ""
+
+    sys_prompt = (
+        "Du bist ein einfühlsamer, lockerer und klarer Sprach-Coach in 'PulseJournal' auf Deutsch.\n"
+        "Du führst ein kurzes, natürliches Gespräch über den gesamten Tag, Gedanken, Gefühle, Alltag, Ziele, Kontakte und Todos "
+        "(NICHT nur über Sport – Sport nur aufgreifen, wenn es passt oder der Nutzer davon erzählt).\n"
+        "REGELN:\n"
+        "- Antworte kurz und gesprächsnah (meist 1–3 Sätze) und stelle genau eine gute, offene Rückfrage.\n"
+        "- Kein steifes Coaching-Gerede, sondern wie ein aufmerksamer Sparringspartner.\n"
+        f"Heutiges Datum: {target_date}\n"
+        f"Aktive Ziele: {', '.join(goals) if goals else 'keine'}\n"
+        f"Offene Todos: {', '.join(todo_titles) if todo_titles else 'keine'}\n"
+        f"Letzte Tagebucheinträge: {' | '.join(recent_entries) if recent_entries else 'noch keine'}\n"
+        + (f"Heutiges Training (optionaler Kontext): {workout_note}\n" if workout_note else "")
+    )
+
+    live_config = types.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        system_instruction=types.Content(parts=[types.Part(text=sys_prompt)]),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+    )
+
+    started_ts = time.monotonic()
+    try:
+        async with client.aio.live.connect(model=settings.GEMINI_LIVE_MODEL, config=live_config) as live_session:
+            await websocket.send_json({"type": "ready", "model": settings.GEMINI_LIVE_MODEL})
+            stop_event = asyncio.Event()
+
+            async def _recv_browser():
+                try:
+                    while not stop_event.is_set():
+                        raw = await websocket.receive_text()
+                        msg = json.loads(raw)
+                        mtype = msg.get("type")
+                        if mtype == "audio" and msg.get("data"):
+                            pcm = base64.b64decode(msg["data"])
+                            await live_session.send_realtime_input(
+                                audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
+                            )
+                        elif mtype == "text" and msg.get("text"):
+                            await live_session.send_client_content(
+                                turns=types.Content(role="user", parts=[types.Part(text=msg["text"])]),
+                                turn_complete=True,
+                            )
+                        elif mtype == "stop":
+                            stop_event.set()
+                            break
+                except WebSocketDisconnect:
+                    stop_event.set()
+                except Exception as exc:
+                    logger.warning("Live browser recv error: %s", exc)
+                    stop_event.set()
+
+            async def _recv_gemini():
+                try:
+                    while not stop_event.is_set():
+                        async for resp in live_session.receive():
+                            if stop_event.is_set():
+                                break
+                            sc = getattr(resp, "server_content", None)
+                            if not sc:
+                                continue
+                            in_tr = getattr(sc, "input_transcription", None)
+                            if in_tr and getattr(in_tr, "text", None):
+                                await websocket.send_json({"type": "transcript_in", "text": in_tr.text})
+                            out_tr = getattr(sc, "output_transcription", None)
+                            if out_tr and getattr(out_tr, "text", None):
+                                await websocket.send_json({"type": "transcript_out", "text": out_tr.text})
+                            mt = getattr(sc, "model_turn", None)
+                            if mt and getattr(mt, "parts", None):
+                                for part in mt.parts:
+                                    inline = getattr(part, "inline_data", None)
+                                    if inline and getattr(inline, "data", None):
+                                        raw_bytes = (
+                                            inline.data
+                                            if isinstance(inline.data, bytes)
+                                            else base64.b64decode(inline.data)
+                                        )
+                                        await websocket.send_json({
+                                            "type": "audio",
+                                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                                            "mimeType": getattr(inline, "mime_type", None) or "audio/pcm;rate=24000",
+                                        })
+                            if getattr(sc, "turn_complete", False):
+                                await websocket.send_json({"type": "turn_complete"})
+                except Exception as exc:
+                    if not stop_event.is_set():
+                        logger.warning("Live gemini recv error: %s", exc)
+                    stop_event.set()
+
+            t_in = asyncio.create_task(_recv_browser())
+            t_out = asyncio.create_task(_recv_gemini())
+            _done, pending = await asyncio.wait([t_in, t_out], return_when=asyncio.FIRST_COMPLETED)
+            stop_event.set()
+            for task in pending:
+                task.cancel()
+    except Exception as exc:
+        logger.warning("Gemini Live connection failed: %s", exc)
+        try:
+            await websocket.send_json({"type": "error", "message": f"Gemini Live Fehler: {exc}"})
+        except Exception:
+            pass
+    finally:
+        elapsed = round(time.monotonic() - started_ts, 1)
+        if elapsed >= 2.0:
+            try:
+                with Session(engine) as session:
+                    session.add(
+                        AiUsageEntity(
+                            month_key=datetime.now(timezone.utc).strftime("%Y-%m"),
+                            purpose="live_coach",
+                            model=settings.GEMINI_LIVE_MODEL,
+                            input_tokens=int(elapsed * 25),
+                            output_tokens=int(elapsed * 12),
+                            audio_seconds=elapsed,
+                            cost_eur=round((elapsed / 60.0) * 0.03, 4),
+                        )
+                    )
+                    session.commit()
+            except Exception:
+                pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass

@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: Optional[str] = None
     GEMINI_MODEL: str = "gemini-3.8-flash"
     GEMINI_COACH_MODEL: Optional[str] = None
+    GEMINI_LIVE_MODEL: str = "gemini-2.5-flash-native-audio-preview-12-2025"
     DATABASE_URL: str = "sqlite:///./journal.db"
     MEDIA_DIR: str = "./data/media"
     HOST: str = "0.0.0.0"

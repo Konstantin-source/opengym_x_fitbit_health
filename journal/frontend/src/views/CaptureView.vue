@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import confetti from 'canvas-confetti'
 import AudioRecorder from '../components/AudioRecorder.vue'
 import EntryEditor from '../components/EntryEditor.vue'
+import LiveCoachModal from '../components/LiveCoachModal.vue'
 import WorkoutCard from '../components/WorkoutCard.vue'
 
 const route = useRoute()
@@ -98,6 +99,7 @@ const otherPendingReviews = ref([])
 const isUploadingAudio = ref(false)
 const audioSavedNotice = ref('')
 const showTextInput = ref(false)
+const showLiveCoach = ref(false)
 const textInput = ref('')
 const isAnalyzing = ref(false)
 const analyzeStage = ref('Höre zu…')
@@ -363,6 +365,13 @@ function stepDraftGoal(gl, delta) {
   } else {
     gl.hours = Math.max(0, Math.min(24, Math.round(((Number(gl.hours) || 0) + delta) * 2) / 2))
   }
+}
+
+async function handleLiveTranscript(transcriptText) {
+  showLiveCoach.value = false
+  if (!transcriptText || !transcriptText.trim()) return
+  textInput.value = transcriptText.trim()
+  await runCapture({ text: textInput.value })
 }
 
 async function runCapture({ blob = null, duration = 0, mime = 'audio/webm', text = '' }) {
@@ -700,7 +709,22 @@ onUnmounted(() => {
           <h1 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">Wie war dein Tag?</h1>
           <p class="text-xs sm:text-sm text-gray-400 mt-0.5">{{ dailyPrompt }}</p>
         </div>
+        <button
+          type="button"
+          @click="showLiveCoach = true"
+          class="px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-500/15 to-cyan-500/15 border border-emerald-400/35 text-emerald-200 hover:text-white text-xs font-bold shrink-0 min-h-[38px] transition active:scale-95"
+          title="Echtzeit-Sprachgespräch mit Gemini Live"
+        >
+          ✨ Live-Coach
+        </button>
       </div>
+
+      <LiveCoachModal
+        v-if="showLiveCoach"
+        :entry-date="entryDate"
+        @close="showLiveCoach = false"
+        @use-transcript="handleLiveTranscript"
+      />
 
       <!-- Mobile-friendly Quick Date Pills + Native Date Trigger -->
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">

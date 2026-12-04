@@ -6,11 +6,12 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 import httpx
+import websockets
 
 from app.config import get_settings
 from app.database import get_conn, init_db
@@ -156,6 +157,60 @@ async def proxy_journal(path: str, request: Request) -> Response:
         status_code=upstream.status_code,
         headers=resp_headers,
     )
+
+
+@app.websocket("/journal/{path:path}")
+async def proxy_journal_ws(websocket: WebSocket, path: str) -> None:
+    """Bidirectional WebSocket reverse-proxy for /journal/* (Gemini Live)."""
+    settings = get_settings()
+    base = settings.journal_internal_url.strip().rstrip("/")
+    if not base:
+        await websocket.close(code=1011, reason="Journal-Service nicht konfiguriert.")
+        return
+
+    ws_base = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+    ws_target = f"{ws_base}/{path}"
+    if websocket.url.query:
+        ws_target = f"{ws_target}?{websocket.url.query}"
+
+    await websocket.accept()
+    try:
+        async with websockets.connect(ws_target, max_size=None) as upstream:
+            async def _client_to_upstream() -> None:
+                try:
+                    while True:
+                        msg = await websocket.receive()
+                        if msg.get("type") == "websocket.disconnect":
+                            break
+                        if msg.get("text") is not None:
+                            await upstream.send(msg["text"])
+                        elif msg.get("bytes") is not None:
+                            await upstream.send(msg["bytes"])
+                except WebSocketDisconnect:
+                    pass
+
+            async def _upstream_to_client() -> None:
+                try:
+                    async for payload in upstream:
+                        if isinstance(payload, bytes):
+                            await websocket.send_bytes(payload)
+                        else:
+                            await websocket.send_text(payload)
+                except Exception:
+                    pass
+
+            t1 = asyncio.create_task(_client_to_upstream())
+            t2 = asyncio.create_task(_upstream_to_client())
+            _done, pending = await asyncio.wait(
+                [t1, t2], return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+    except Exception:
+        try:
+            await websocket.close(code=1011, reason="Journal Live-Service nicht erreichbar.")
+        except Exception:
+            pass
 
 
 def _configure_static(application: FastAPI) -> None:
