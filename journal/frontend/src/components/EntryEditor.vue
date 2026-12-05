@@ -718,7 +718,7 @@ async function deleteEntry() {
     </div>
 
     <!-- Sticky Bottom Action Bar -->
-    <div class="sticky bottom-0 z-10 bg-gray-900/95 backdrop-blur-md border-t border-white/10 pt-3 pb-1 -mx-1 px-1 flex flex-wrap items-center justify-between gap-2">
+    <div class="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-0 z-30 bg-gray-900/95 backdrop-blur-md border border-white/10 rounded-2xl shadow-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
       <div class="flex items-center gap-2">
         <button
           type="button"

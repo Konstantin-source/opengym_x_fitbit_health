@@ -1,5 +1,7 @@
 from datetime import date, timedelta
 import json
+import re
+from types import SimpleNamespace
 from typing import Any, Optional
 from sqlmodel import Session, select
 
@@ -117,6 +119,30 @@ def _build_gentle_impulse(
     return "Schöner Mix in den letzten 30 Tagen – deine Einzahlungen sind im Fluss."
 
 
+_SPORT_GOAL_RE = re.compile(
+    r"\b(gym|training|kraftsport|krafttraining|sport|workout|fitness|opengym|pumpen)\b",
+    re.IGNORECASE,
+)
+
+
+def _find_sport_goal(goals: list[GoalEntity]) -> Optional[GoalEntity]:
+    for g in goals:
+        if (g.category or "").strip().lower() == "sport":
+            return g
+    for g in goals:
+        aliases: list[str] = []
+        try:
+            parsed = json.loads(g.aliases_json or "[]")
+            if isinstance(parsed, list):
+                aliases = [str(a) for a in parsed]
+        except Exception:
+            pass
+        haystack = " ".join([g.title or "", g.category or "", *aliases])
+        if _SPORT_GOAL_RE.search(haystack):
+            return g
+    return None
+
+
 def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> dict[str, Any]:
     target_week = iso_week or get_iso_week_key(date.today().isoformat())
     goals = list(session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all())
@@ -153,6 +179,46 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
         if wk == target_week and parsed_dt is not None:
             wd = parsed_dt.weekday()
             day_values[(log.goal_id, wd)] = day_values.get((log.goal_id, wd), 0.0) + val
+
+    # Auto-merge openGym workouts into the Sport/Gym goal for days without an explicit DB GoalLog
+    sport_goal = _find_sport_goal(goals)
+    if sport_goal is not None:
+        existing_sport_dates = {
+            log.entry_date
+            for log, _t, _p, _d in goal_logs.get(sport_goal.goal_id, [])
+        }
+        try:
+            og_workouts = opengym.get_workouts_in_range("2000-01-01", "2099-12-31")
+        except Exception:
+            og_workouts = []
+        for w in og_workouts:
+            w_date = str(w.get("date") or "").strip()
+            if not w_date or w_date in existing_sport_dates:
+                continue
+            try:
+                parsed_dt = date.fromisoformat(w_date)
+            except ValueError:
+                continue
+            wk = get_iso_week_key(w_date)
+            dur_min = float(w.get("duration_min") or 60.0)
+            hrs = round(max(0.5, dur_min / 60.0), 2)
+            val = hrs if sport_goal.kind == "hours" else 1.0
+            note = f"🏋️ {w.get('name') or 'Training'} ({int(round(dur_min))} min)"
+            synth_log = SimpleNamespace(
+                id=0,
+                goal_id=sport_goal.goal_id,
+                entry_date=w_date,
+                hours=hrs,
+                count=1,
+                note=note,
+            )
+            week_totals[(sport_goal.goal_id, wk)] = week_totals.get((sport_goal.goal_id, wk), 0.0) + val
+            tier, pts = _log_to_tier_and_points(hrs, 1, note)
+            day_points[(sport_goal.goal_id, w_date)] = day_points.get((sport_goal.goal_id, w_date), 0) + pts
+            goal_logs.setdefault(sport_goal.goal_id, []).append((synth_log, tier, pts, parsed_dt))
+            if wk == target_week:
+                wd = parsed_dt.weekday()
+                day_values[(sport_goal.goal_id, wd)] = day_values.get((sport_goal.goal_id, wd), 0.0) + val
 
     last_8_weeks = _previous_week_keys(target_week, 8)
     progress_list = []

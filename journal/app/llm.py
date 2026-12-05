@@ -57,7 +57,7 @@ def get_monthly_usage(session: Session, month_key: Optional[str] = None) -> dict
 
     billing = get_bigquery_billing_summary(m_key, local_total_eur=total_eur)
     if billing.get("source") == "bigquery":
-        total_eur = round(float(billing.get("month_gross_eur") or 0.0), 4)
+        total_eur = round(float(billing.get("month_ai_gross_eur") or 0.0) or total_eur, 4)
 
     cap = settings.MONTHLY_BUDGET_CAP_EUR
     warn = min(settings.MONTHLY_BUDGET_WARN_EUR, round(cap * 0.7, 2))

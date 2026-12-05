@@ -472,6 +472,24 @@ onMounted(() => {
             <b class="text-amber-300 text-sm font-mono tabular-nums">{{ usage.billing.total_credits_used_eur.toFixed(2) }} €</b>
           </div>
         </div>
+        <div
+          v-if="usage.billing?.by_service?.length && (usage.billing.month_account_gross_eur > usage.total_eur + 0.01)"
+          class="rounded-xl bg-gray-950/80 border border-gray-800 px-3 py-2 text-[11px] text-gray-300 space-y-1"
+        >
+          <div class="flex items-center justify-between text-gray-400">
+            <span>GCP-Konto gesamt (BigQuery)</span>
+            <span class="font-mono text-gray-200">{{ usage.billing.month_account_gross_eur.toFixed(2) }} €</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <span
+              v-for="svc in usage.billing.by_service"
+              :key="svc.service"
+              class="px-2 py-0.5 rounded-lg bg-gray-900 border border-gray-800 text-[10px] text-gray-300"
+            >
+              {{ svc.service }}: <b class="font-mono text-white">{{ svc.gross_eur.toFixed(2) }} €</b>
+            </span>
+          </div>
+        </div>
         <p v-if="usage.billing?.error" class="text-[11px] text-amber-300/90">
           ℹ️ {{ usage.billing.error }}
         </p>
