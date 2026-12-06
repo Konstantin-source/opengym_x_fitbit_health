@@ -1,6 +1,8 @@
-# PulseGym – Smartes Trainings- & Gesundheits-Dashboard
+# PulseGym & PulseJournal – Trainings-, Gesundheits- & Lebens-Dashboard
 
-PulseGym verbindet deine **OpenGym**-Workouts, deine **Fitbit-/Google-Health-Daten** (ueber Android Health Connect Webhook und/oder Google Health API) und **OpenAI Voice-Check-ins** in einem schlanken Single-Container-Stack fuer **Docker & Portainer**.
+PulseGym verbindet deine **OpenGym**-Workouts, deine **Fitbit-/Google-Health-Daten** (ueber Android Health Connect Webhook und/oder Google Health API) und **OpenAI Voice-Check-ins** zusammen mit dem Companion-Service **PulseJournal** (Sprachtagebuch, S/M/L-Ziele, Kanban-Board, Menschen-Radar & Rückblick) in einem gemeinsamen **Docker-&-Portainer-Stack** (`pulsegym` + `pulsegym_journal`).
+
+> **Bedienungsanleitung:** Eine verständliche Schritt-für-Schritt-Anleitung für Alltag, Einrichtung und Updates findest du in **[ANLEITUNG.md](./ANLEITUNG.md)**.
 
 ## Features
 

@@ -8,6 +8,10 @@ const insights = ref(null)
 const memory = ref(null)
 const usage = ref(null)
 const opengymStatus = ref(null)
+const weekLoading = ref(false)
+const monthLoading = ref(false)
+const weekError = ref('')
+const monthError = ref('')
 const isRefreshing = ref(false)
 const isResetting = ref(false)
 const resetMessage = ref('')
@@ -76,28 +80,57 @@ function shiftMonth(delta) {
 }
 
 async function loadWeek(force = false) {
+  weekLoading.value = true
+  weekError.value = ''
   if (force) isRefreshing.value = true
   try {
     const url = force
       ? `/api/review/week/refresh?week=${selectedWeek.value}`
       : `/api/review/week?week=${selectedWeek.value}`
     const res = await fetch(url, { method: force ? 'POST' : 'GET' })
-    if (res.ok) weekReview.value = await res.json()
+    if (res.ok) {
+      weekReview.value = await res.json()
+    } else {
+      const err = await res.json().catch(() => ({}))
+      weekError.value = err.detail || `Wochenrückblick konnte nicht geladen werden (HTTP ${res.status}).`
+    }
+  } catch (err) {
+    weekError.value = err?.message || 'Wochenrückblick konnte nicht geladen werden.'
   } finally {
+    weekLoading.value = false
     isRefreshing.value = false
   }
 }
 
 async function loadMonth(force = false) {
+  monthLoading.value = true
+  monthError.value = ''
   if (force) isRefreshing.value = true
   try {
     const url = force
       ? `/api/review/month/refresh?month=${selectedMonth.value}`
       : `/api/review/month?month=${selectedMonth.value}`
     const res = await fetch(url, { method: force ? 'POST' : 'GET' })
-    if (res.ok) monthReview.value = await res.json()
+    if (res.ok) {
+      monthReview.value = await res.json()
+    } else {
+      const err = await res.json().catch(() => ({}))
+      monthError.value = err.detail || `Monatsrückblick konnte nicht geladen werden (HTTP ${res.status}).`
+    }
+  } catch (err) {
+    monthError.value = err?.message || 'Monatsrückblick konnte nicht geladen werden.'
   } finally {
+    monthLoading.value = false
     isRefreshing.value = false
+  }
+}
+
+function selectTab(tab) {
+  activeTab.value = tab
+  if (tab === 'month' && !monthReview.value && !monthLoading.value) {
+    loadMonth(false)
+  } else if (tab === 'week' && !weekReview.value && !weekLoading.value) {
+    loadWeek(false)
   }
 }
 
@@ -139,7 +172,6 @@ async function resetAllData() {
 
 onMounted(() => {
   loadWeek(false)
-  loadMonth(false)
   loadInsightsAndUsage()
 })
 </script>
@@ -154,9 +186,9 @@ onMounted(() => {
 
       <!-- Full-width segmented tab bar on mobile -->
       <div class="grid grid-cols-3 sm:inline-flex rounded-2xl bg-gray-900 p-1 border border-gray-800 text-xs w-full sm:w-auto">
-        <button @click="activeTab = 'week'" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'week' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Woche</button>
-        <button @click="activeTab = 'month'" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'month' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Monat</button>
-        <button @click="activeTab = 'insights'" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'insights' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Insights</button>
+        <button @click="selectTab('week')" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'week' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Woche</button>
+        <button @click="selectTab('month')" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'month' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Monat</button>
+        <button @click="selectTab('insights')" class="px-3 py-2 rounded-xl font-semibold transition" :class="activeTab === 'insights' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400'">Insights</button>
       </div>
     </div>
 
@@ -171,7 +203,7 @@ onMounted(() => {
     </div>
 
     <!-- WEEK TAB -->
-    <div v-if="activeTab === 'week' && weekReview" class="space-y-4 sm:space-y-5">
+    <div v-if="activeTab === 'week'" class="space-y-4 sm:space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 bg-gray-900/90 border border-gray-800 rounded-2xl p-1">
           <button type="button" @click="shiftWeek(-1)" class="w-10 h-10 rounded-xl hover:bg-gray-800 text-gray-200 font-bold text-lg active:scale-95">‹</button>
@@ -188,11 +220,33 @@ onMounted(() => {
           >
             Aktuell
           </button>
-          <button @click="loadWeek(true)" :disabled="isRefreshing" class="px-3.5 py-2 rounded-xl bg-gray-900 border border-gray-800 text-xs font-semibold text-gray-300 hover:text-white disabled:opacity-50 min-h-[42px]">
+          <button @click="loadWeek(true)" :disabled="isRefreshing || weekLoading" class="px-3.5 py-2 rounded-xl bg-gray-900 border border-gray-800 text-xs font-semibold text-gray-300 hover:text-white disabled:opacity-50 min-h-[42px]">
             {{ isRefreshing ? 'Analysiere…' : '🔄 Neu analysieren' }}
           </button>
         </div>
       </div>
+
+      <!-- Loading / Error States -->
+      <div v-if="weekLoading && !weekReview" class="bg-gray-900 border border-gray-800 rounded-3xl p-6 text-center space-y-2">
+        <p class="text-sm font-bold text-white animate-pulse">⏳ Lade Wochenkompass…</p>
+        <p class="text-xs text-gray-400">Bei neuen Einträgen erstellt Gemini gerade deine Zusammenfassung.</p>
+      </div>
+
+      <div v-else-if="weekError && !weekReview" class="bg-rose-500/10 border border-rose-500/30 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-xs text-rose-200 space-y-1">
+          <p class="font-bold text-sm text-rose-300">Wochenrückblick konnte nicht geladen werden</p>
+          <p>{{ weekError }}</p>
+        </div>
+        <button @click="loadWeek(false)" class="px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-xs font-bold text-rose-200 min-h-[42px]">
+          🔄 Erneut versuchen
+        </button>
+      </div>
+
+      <template v-else-if="weekReview">
+        <div v-if="weekError" class="rounded-2xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2">
+          <span>{{ weekError }}</span>
+          <button @click="loadWeek(false)" class="underline font-semibold shrink-0">Erneut laden</button>
+        </div>
 
       <!-- Metrics -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -318,10 +372,11 @@ onMounted(() => {
           💭 <b>Frage an dich:</b> {{ weekReview.ai.question }}
         </div>
       </div>
+      </template>
     </div>
 
     <!-- MONTH TAB -->
-    <div v-if="activeTab === 'month' && monthReview" class="space-y-4 sm:space-y-5">
+    <div v-if="activeTab === 'month'" class="space-y-4 sm:space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 bg-gray-900/90 border border-gray-800 rounded-2xl p-1">
           <button type="button" @click="shiftMonth(-1)" class="w-10 h-10 rounded-xl hover:bg-gray-800 text-gray-200 font-bold text-lg active:scale-95">‹</button>
@@ -338,11 +393,32 @@ onMounted(() => {
           >
             Aktuell
           </button>
-          <button @click="loadMonth(true)" :disabled="isRefreshing" class="px-3.5 py-2 rounded-xl bg-gray-900 border border-gray-800 text-xs font-semibold text-gray-300 min-h-[42px]">
+          <button @click="loadMonth(true)" :disabled="isRefreshing || monthLoading" class="px-3.5 py-2 rounded-xl bg-gray-900 border border-gray-800 text-xs font-semibold text-gray-300 min-h-[42px] disabled:opacity-50">
             {{ isRefreshing ? 'Analysiere…' : '🔄 Neu analysieren' }}
           </button>
         </div>
       </div>
+
+      <div v-if="monthLoading && !monthReview" class="bg-gray-900 border border-gray-800 rounded-3xl p-6 text-center space-y-2">
+        <p class="text-sm font-bold text-white animate-pulse">⏳ Lade Monatskompass…</p>
+        <p class="text-xs text-gray-400">Bei neuen Einträgen erstellt Gemini gerade deine Monats-Übersicht.</p>
+      </div>
+
+      <div v-else-if="monthError && !monthReview" class="bg-rose-500/10 border border-rose-500/30 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-xs text-rose-200 space-y-1">
+          <p class="font-bold text-sm text-rose-300">Monatsrückblick konnte nicht geladen werden</p>
+          <p>{{ monthError }}</p>
+        </div>
+        <button @click="loadMonth(false)" class="px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-xs font-bold text-rose-200 min-h-[42px]">
+          🔄 Erneut versuchen
+        </button>
+      </div>
+
+      <template v-else-if="monthReview">
+        <div v-if="monthError" class="rounded-2xl bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2">
+          <span>{{ monthError }}</span>
+          <button @click="loadMonth(false)" class="underline font-semibold shrink-0">Erneut laden</button>
+        </div>
 
       <!-- openGym Monthly Summary -->
       <div v-if="monthReview.training?.sessions > 0" class="bg-orange-500/10 border border-orange-500/30 rounded-3xl p-4 sm:p-5 space-y-3">
@@ -400,6 +476,7 @@ onMounted(() => {
           🚀 <b>Fokus für nächsten Monat:</b> {{ monthReview.ai.next_month_focus }}
         </div>
       </div>
+      </template>
     </div>
 
     <!-- INSIGHTS & USAGE TAB -->
