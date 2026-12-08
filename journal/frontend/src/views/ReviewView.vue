@@ -481,33 +481,101 @@ onMounted(() => {
 
     <!-- INSIGHTS & USAGE TAB -->
     <div v-if="activeTab === 'insights'" class="space-y-5">
-      <!-- Local Correlations -->
-      <div v-if="insights" class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-6 space-y-4">
+      <!-- Local 3-Pillar Insights -->
+      <div v-if="insights" class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-6 space-y-5">
         <div>
           <h2 class="text-base font-extrabold text-white">🔍 Was tut mir gut?</h2>
           <p class="text-xs text-gray-400">Rein lokal aus deinen {{ insights.entries_count }} Einträgen berechnet (0,00 €)</p>
         </div>
 
-        <div v-if="!insights.ready" class="text-xs text-gray-400">
-          Ab mindestens {{ insights.min_required }} Einträgen siehst du hier deine persönlichen Stimmungstreiber.
+        <!-- Pillar 1: Habits & measurable routines -->
+        <div class="space-y-2.5">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-sky-300">⚡ Gewohnheiten &amp; Faktoren</h3>
+          <div v-if="!insights.habits_ready" class="p-3.5 rounded-2xl bg-gray-950/80 border border-gray-800 text-xs text-gray-400">
+            Ab {{ insights.min_required }} Einträgen (aktuell {{ insights.entries_count }}/{{ insights.min_required }}) berechnen wir verlässliche Gewohnheits-Trends – damit einzelne Ausreißer nichts verzerren.
+          </div>
+          <div v-else-if="!insights.habits?.length" class="p-3.5 rounded-2xl bg-gray-950/80 border border-gray-800 text-xs text-gray-400">
+            Noch kein klares Muster über mindestens 4 Vergleichstage hinweg.
+          </div>
+          <div v-else class="space-y-2">
+            <div
+              v-for="f in insights.habits"
+              :key="f.label"
+              class="p-3.5 rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-3 text-xs"
+            >
+              <div class="min-w-0">
+                <span class="font-bold text-white block">{{ f.label }}</span>
+                <span class="text-gray-400">
+                  Mit: Ø {{ f.avg_with }} ★ vs. Ohne: Ø {{ f.avg_without }} ★ · Basis: {{ f.sample_with }} Tage ({{ f.confidence }})
+                </span>
+              </div>
+              <span
+                class="px-2.5 py-1 rounded-full font-mono font-bold shrink-0 tabular-nums"
+                :class="f.delta >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'"
+              >
+                {{ f.delta >= 0 ? '+' : '' }}{{ f.delta }} ★
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div v-else class="space-y-2.5">
-          <div
-            v-for="f in insights.factors"
-            :key="f.label"
-            class="p-3.5 rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-3 text-xs"
-          >
-            <div>
-              <span class="font-bold text-white block">{{ f.label }}</span>
-              <span class="text-gray-400">Mit: Ø {{ f.avg_with }} ★ vs. Ohne: Ø {{ f.avg_without }} ★</span>
-            </div>
-            <span
-              class="px-2.5 py-1 rounded-full font-mono font-bold shrink-0 tabular-nums"
-              :class="f.delta >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'"
+        <!-- Pillar 2: People & Support (based on interaction vibe) -->
+        <div v-if="insights.people_vibes?.length" class="space-y-2.5">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-pink-300">💛 Menschen &amp; Rückhalt</h3>
+            <p class="text-[11px] text-gray-500">Bewertet nach deinem Begegnungs-Gefühl – nicht nach der Tagesstimmung.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div
+              v-for="p in insights.people_vibes"
+              :key="p.person_id"
+              class="p-3 rounded-2xl bg-gray-950 border border-gray-800 flex items-center justify-between gap-2 text-xs"
             >
-              {{ f.delta >= 0 ? '+' : '' }}{{ f.delta }} ★
-            </span>
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" :style="{ backgroundColor: p.color || '#ec4899' }"></span>
+                <div class="min-w-0">
+                  <span class="font-bold text-white block truncate">{{ p.name }}</span>
+                  <span class="text-[11px] text-gray-400">{{ p.positive }}/{{ p.total }} positiv</span>
+                </div>
+              </div>
+              <span
+                class="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 border"
+                :class="
+                  p.tone === 'support'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : p.tone === 'positive'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                      : p.tone === 'draining'
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                        : 'bg-gray-800/80 text-gray-300 border-gray-700'
+                "
+              >
+                {{ p.label }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pillar 3: Energizers & Stressors (topics instead of people) -->
+        <div v-if="insights.energizers?.length || insights.stressors?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-if="insights.energizers?.length" class="p-3.5 rounded-2xl bg-emerald-500/5 border border-emerald-500/20 space-y-2">
+            <h3 class="text-xs font-bold text-emerald-300">✨ Was dir zuletzt Energie gab</h3>
+            <ul class="space-y-1.5 text-xs text-gray-200">
+              <li v-for="(item, idx) in insights.energizers" :key="idx" class="flex items-start gap-2">
+                <span class="font-mono text-[10px] text-emerald-400/80 shrink-0 pt-0.5">{{ item.date.slice(8, 10) }}.{{ item.date.slice(5, 7) }}.</span>
+                <span class="leading-snug">{{ item.text }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="insights.stressors?.length" class="p-3.5 rounded-2xl bg-rose-500/5 border border-rose-500/20 space-y-2">
+            <h3 class="text-xs font-bold text-rose-300">🌧️ Was dich zuletzt belastet hat</h3>
+            <ul class="space-y-1.5 text-xs text-gray-200">
+              <li v-for="(item, idx) in insights.stressors" :key="idx" class="flex items-start gap-2">
+                <span class="font-mono text-[10px] text-rose-400/80 shrink-0 pt-0.5">{{ item.date.slice(8, 10) }}.{{ item.date.slice(5, 7) }}.</span>
+                <span class="leading-snug">{{ item.text }}</span>
+              </li>
+            </ul>
           </div>
         </div>
       </div>

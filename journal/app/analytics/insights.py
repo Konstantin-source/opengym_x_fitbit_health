@@ -484,19 +484,29 @@ def compute_milestone_candidates(session: Session, entry_date: str) -> list[dict
     return candidates[:3]
 
 
+def _parse_json_str_list(raw: Optional[str]) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return [str(item).strip() for item in parsed if str(item).strip()]
+    except Exception:
+        pass
+    return []
+
+
 def compute_what_helps_me(session: Session) -> dict[str, Any]:
     """
-    Local Python correlation engine ('Was tut mir gut?'):
-    Compares average mood on days WITH vs. WITHOUT specific goals, people, and sleep >= 7h.
+    Local Python 3-pillar insights ('Was tut mir gut?'):
+    1. Habits & measurable routines (stricter sample thresholds, no people blame).
+    2. People & support based on interaction vibe rather than daily mood.
+    3. Energizers & stressors from entry highlights/lowlights.
     """
     entries = list(session.exec(select(EntryEntity).where(EntryEntity.status == "confirmed")).all())
-    if len(entries) < 5:
-        return {
-            "ready": False,
-            "entries_count": len(entries),
-            "min_required": 5,
-            "factors": [],
-        }
+    entries.sort(key=lambda e: e.entry_date, reverse=True)
+    min_required = 12
+    habits_ready = len(entries) >= min_required
 
     mood_by_date = {e.entry_date: e.mood for e in entries}
     sleep_by_date = {e.entry_date: e.sleep_hours for e in entries}
@@ -506,12 +516,12 @@ def compute_what_helps_me(session: Session) -> dict[str, Any]:
     def add_factor(label: str, kind: str, with_dates: set[str]):
         with_d = with_dates & all_dates
         without_d = all_dates - with_d
-        if len(with_d) < 2 or len(without_d) < 2:
+        if len(with_d) < 4 or len(without_d) < 4:
             return
         avg_with = sum(mood_by_date[d] for d in with_d) / len(with_d)
         avg_without = sum(mood_by_date[d] for d in without_d) / len(without_d)
         delta = round(avg_with - avg_without, 2)
-        if abs(delta) >= 0.3:
+        if abs(delta) >= 0.4:
             factors.append({
                 "label": label,
                 "kind": kind,
@@ -519,48 +529,126 @@ def compute_what_helps_me(session: Session) -> dict[str, Any]:
                 "avg_without": round(avg_without, 1),
                 "delta": delta,
                 "sample_with": len(with_d),
+                "sample_without": len(without_d),
+                "confidence": "Stabiles Muster" if len(with_d) >= 7 else "Erste Tendenz",
             })
 
-    # Sleep >= 7.5h
-    good_sleep_dates = {d for d, s in sleep_by_date.items() if s is not None and s >= 7.5}
-    add_factor("Schlaf ≥ 7,5 Stunden", "sleep", good_sleep_dates)
+    workout_dates, pr_dates = opengym.get_all_workout_dates_and_pr_dates()
 
-    # Goals
-    goals = list(session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all())
-    goal_logs = list(session.exec(select(GoalLogEntity)).all())
-    for g in goals:
-        g_dates = {l.entry_date for l in goal_logs if l.goal_id == g.goal_id}
-        add_factor(f"{g.emoji} {g.title}", "goal", g_dates)
+    if habits_ready:
+        # Sleep >= 7.5h
+        good_sleep_dates = {d for d, s in sleep_by_date.items() if s is not None and s >= 7.5}
+        add_factor("Schlaf ≥ 7,5 Stunden", "sleep", good_sleep_dates)
 
-    # People
+        # Goals (including openGym workout dates for the Sport goal)
+        goals = list(session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all())
+        goal_logs = list(session.exec(select(GoalLogEntity)).all())
+        sport_goal = _find_sport_goal(goals)
+        for g in goals:
+            g_dates = {l.entry_date for l in goal_logs if l.goal_id == g.goal_id}
+            if sport_goal and g.goal_id == sport_goal.goal_id and workout_dates:
+                g_dates = g_dates | workout_dates
+            add_factor(f"{g.emoji} {g.title}", "goal", g_dates)
+
+        # openGym training correlations
+        if workout_dates:
+            add_factor("🏋️ Trainingstag (openGym)", "workout", workout_dates)
+            next_day_dates: set[str] = set()
+            for d_str in workout_dates:
+                try:
+                    next_day_dates.add((date.fromisoformat(d_str) + timedelta(days=1)).isoformat())
+                except ValueError:
+                    pass
+            add_factor("💪 Tag nach dem Training", "workout_next_day", next_day_dates)
+        if pr_dates:
+            add_factor("🏆 PR-Tag (Bestleistung)", "pr", pr_dates)
+
+        factors.sort(key=lambda x: x["delta"], reverse=True)
+
+    # Pillar 2: People based on interaction vibe & support on tough days (never day-mood blame)
     people = list(session.exec(select(PersonEntity)).all())
     interactions = list(session.exec(select(InteractionEntity)).all())
+    inter_by_pid: dict[int, list[InteractionEntity]] = {}
+    for inter in interactions:
+        if inter.person_id is not None:
+            inter_by_pid.setdefault(inter.person_id, []).append(inter)
+
+    people_vibes: list[dict[str, Any]] = []
     for p in people:
-        p_dates = {i.entry_date for i in interactions if i.person_id == p.id}
-        add_factor(f"Zeit mit {p.name}", "person", p_dates)
+        if p.id is None or p.id not in inter_by_pid:
+            continue
+        p_inters = inter_by_pid[p.id]
+        total = len(p_inters)
+        positive = sum(1 for i in p_inters if (i.vibe or 0) > 0)
+        neutral = sum(1 for i in p_inters if (i.vibe or 0) == 0)
+        draining = sum(1 for i in p_inters if (i.vibe or 0) < 0)
+        support_count = sum(
+            1
+            for i in p_inters
+            if mood_by_date.get(i.entry_date, 7) <= 5 and (i.vibe or 0) >= 0
+        )
 
-    # Social days in general
-    any_social_dates = {i.entry_date for i in interactions}
-    add_factor("Sozialer Kontakt allgemein", "social", any_social_dates)
+        if draining > positive:
+            tone, label = "draining", "⚡ Öfter anstrengend"
+        elif support_count >= 1 and draining == 0:
+            tone, label = "support", "🫶 Rückhalt an schweren Tagen"
+        elif positive >= 1 and draining == 0:
+            tone, label = "positive", "💛 Tut dir gut"
+        else:
+            tone, label = "neutral", "🤝 Ruhiger Kontakt"
 
-    # openGym training correlations
-    workout_dates, pr_dates = opengym.get_all_workout_dates_and_pr_dates()
-    if workout_dates:
-        add_factor("🏋️ Trainingstag (openGym)", "workout", workout_dates)
-        next_day_dates: set[str] = set()
-        for d_str in workout_dates:
-            try:
-                next_day_dates.add((date.fromisoformat(d_str) + timedelta(days=1)).isoformat())
-            except ValueError:
-                pass
-        add_factor("💪 Tag nach dem Training", "workout_next_day", next_day_dates)
-    if pr_dates:
-        add_factor("🏆 PR-Tag (Bestleistung)", "pr", pr_dates)
+        people_vibes.append({
+            "person_id": p.id,
+            "name": p.name,
+            "color": p.color or "#ec4899",
+            "circle": p.circle,
+            "total": total,
+            "positive": positive,
+            "neutral": neutral,
+            "draining": draining,
+            "support_count": support_count,
+            "tone": tone,
+            "label": label,
+        })
 
-    factors.sort(key=lambda x: x["delta"], reverse=True)
+    people_vibes.sort(key=lambda x: (x["positive"] + x["support_count"], x["total"]), reverse=True)
+    people_vibes = people_vibes[:8]
+
+    # Pillar 3: Energizers & Stressors from highlights / lowlights
+    stressors: list[dict[str, Any]] = []
+    seen_stress: set[str] = set()
+    energizers: list[dict[str, Any]] = []
+    seen_energy: set[str] = set()
+
+    for e in entries:
+        for txt in _parse_json_str_list(e.lowlights_json):
+            key = txt.lower()
+            if key in seen_stress:
+                continue
+            seen_stress.add(key)
+            stressors.append({"date": e.entry_date, "text": txt, "mood": e.mood})
+            if len(stressors) >= 6:
+                break
+        if e.mood >= 7:
+            for txt in _parse_json_str_list(e.highlights_json):
+                key = txt.lower()
+                if key in seen_energy:
+                    continue
+                seen_energy.add(key)
+                energizers.append({"date": e.entry_date, "text": txt, "mood": e.mood})
+                if len(energizers) >= 6:
+                    break
+        if len(stressors) >= 6 and len(energizers) >= 6:
+            break
+
     return {
-        "ready": True,
+        "ready": habits_ready or bool(people_vibes) or bool(stressors) or bool(energizers),
+        "habits_ready": habits_ready,
         "entries_count": len(entries),
-        "min_required": 5,
-        "factors": factors[:10],
+        "min_required": min_required,
+        "factors": factors[:8],
+        "habits": factors[:8],
+        "people_vibes": people_vibes,
+        "stressors": stressors[:6],
+        "energizers": energizers[:6],
     }
