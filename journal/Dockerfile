@@ -23,6 +23,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 COPY app ./app
+COPY scripts ./scripts
 COPY --from=frontend-builder /build/dist /app/frontend/dist
 
 EXPOSE 8000
