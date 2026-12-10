@@ -59,6 +59,7 @@ from app.rag.assistant import (
     parse_kanban_command,
     parse_win_command,
 )
+from app.rag.chat import answer_chat_question, get_chat_status
 from app.rag.capture import (
     CaptureResult,
     GoalLogDraft,
@@ -2400,6 +2401,38 @@ def refresh_month_review(month: Optional[str] = None, session: Session = Depends
 @router.get("/insights")
 def get_insights(session: Session = Depends(get_session)):
     return compute_what_helps_me(session)
+
+
+class ChatTurn(BaseModel):
+    role: str = "user"
+    content: str = ""
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: list[ChatTurn] = Field(default_factory=list)
+
+
+@router.get("/chat/status")
+def chat_status(session: Session = Depends(get_session)):
+    return get_chat_status(session)
+
+
+@router.post("/chat")
+def post_chat(payload: ChatRequest, session: Session = Depends(get_session)):
+    msg = (payload.message or "").strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Bitte gib eine Frage ein.")
+    try:
+        return answer_chat_question(
+            session=session,
+            message=msg,
+            history=[m.model_dump() for m in payload.history],
+        )
+    except BudgetExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/on-this-day")

@@ -9,7 +9,7 @@ const audioStatus = ref({ active_count: 0, error_count: 0, pending_reviews: [] }
 const showOverviewSheet = ref(false)
 let statusPollTimer = null
 
-const isMoreActive = computed(() => ['/wins', '/goals', '/people'].includes(route.path))
+const isMoreActive = computed(() => ['/wins', '/goals', '/people', '/chat'].includes(route.path))
 watch(
   () => route.path,
   () => {
@@ -147,6 +147,9 @@ onUnmounted(() => {
         <router-link to="/review" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/review' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
           📖 Rückblick
         </router-link>
+        <router-link to="/chat" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/chat' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
+          💬 Chat
+        </router-link>
       </nav>
 
       <!-- Mobile Quick Action Pills + Background Status + Budget Pill -->
@@ -173,7 +176,16 @@ onUnmounted(() => {
           <span class="sm:hidden">{{ audioStatus.pending_reviews.length }}</span>
         </router-link>
 
-        <!-- Direct 1-tap PulseGym Switcher on mobile/tablet -->
+        <!-- Direct 1-tap Chat & PulseGym Switcher on mobile/tablet -->
+        <router-link
+          to="/chat"
+          class="md:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center justify-center min-h-[36px] min-w-[36px] shrink-0"
+          :class="route.path === '/chat' ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200' : 'border-slate-700 bg-slate-900/90 text-slate-200'"
+          title="Frag dein Journal"
+          aria-label="Chat öffnen"
+        >
+          💬
+        </router-link>
         <a
           :href="pulsegymUrl"
           class="lg:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:text-white transition flex items-center gap-1 min-h-[36px] shrink-0"
@@ -307,6 +319,18 @@ onUnmounted(() => {
           <div>
             <div class="text-xs font-bold">Menschen</div>
             <div class="text-[10px] text-slate-400">Kontakte &amp; Graph</div>
+          </div>
+        </router-link>
+
+        <router-link
+          to="/chat"
+          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98] col-span-2"
+          :class="route.path === '/chat' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
+        >
+          <span class="text-2xl">💬</span>
+          <div>
+            <div class="text-xs font-bold">Frag dein Journal (Chat)</div>
+            <div class="text-[10px] text-slate-400">Gesundheit, Schlaf, Training &amp; Tagebuch</div>
           </div>
         </router-link>
 

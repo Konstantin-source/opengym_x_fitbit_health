@@ -21,8 +21,9 @@ class Settings(BaseSettings):
     # Subpath when reverse-proxied under PulseGym (e.g. "/journal")
     BASE_PATH: str = "/journal"
 
-    # Companion PulseGym App (for 1-click switcher)
+    # Companion PulseGym App (for 1-click switcher & internal health-data chat)
     PULSEGYM_URL: str = "/"
+    PULSEGYM_INTERNAL_URL: str = "http://pulsegym:8686"
 
     @property
     def base_path_prefix(self) -> str:
