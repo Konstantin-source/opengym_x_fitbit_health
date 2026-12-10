@@ -67,6 +67,72 @@ function clearChat() {
   errorMsg.value = ''
 }
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function formatInlineMarkdown(escapedLine) {
+  return escapedLine
+    .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-gray-800 text-emerald-300 font-mono text-xs">$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong class="font-bold text-white">$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em class="italic text-gray-200">$2</em>')
+}
+
+function renderMarkdown(raw) {
+  const lines = escapeHtml(raw).split(/\r?\n/)
+  const out = []
+  let listType = null
+
+  const closeList = () => {
+    if (listType === 'ul') out.push('</ul>')
+    else if (listType === 'ol') out.push('</ol>')
+    listType = null
+  }
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) {
+      closeList()
+      continue
+    }
+    const headingMatch = trimmed.match(/^#{1,3}\s+(.+)$/)
+    if (headingMatch) {
+      closeList()
+      out.push(`<div class="font-bold text-white mt-2.5 mb-1">${formatInlineMarkdown(headingMatch[1])}</div>`)
+      continue
+    }
+    const ulMatch = trimmed.match(/^(?:[-*•])\s+(.+)$/)
+    if (ulMatch) {
+      if (listType !== 'ul') {
+        closeList()
+        out.push('<ul class="list-disc pl-5 space-y-1 my-1.5">')
+        listType = 'ul'
+      }
+      out.push(`<li>${formatInlineMarkdown(ulMatch[1])}</li>`)
+      continue
+    }
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/)
+    if (olMatch) {
+      if (listType !== 'ol') {
+        closeList()
+        out.push('<ol class="list-decimal pl-5 space-y-1 my-1.5">')
+        listType = 'ol'
+      }
+      out.push(`<li>${formatInlineMarkdown(olMatch[1])}</li>`)
+      continue
+    }
+    closeList()
+    out.push(`<p class="my-1">${formatInlineMarkdown(trimmed)}</p>`)
+  }
+  closeList()
+  return out.join('')
+}
+
 onMounted(loadStatus)
 </script>
 
@@ -137,15 +203,16 @@ onMounted(loadStatus)
         :class="m.role === 'user' ? 'justify-end' : 'justify-start'"
       >
         <div
-          class="max-w-[90%] sm:max-w-[80%] rounded-3xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap"
-          :class="
-            m.role === 'user'
-              ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-50 rounded-br-lg'
-              : 'bg-gray-900 border border-gray-800 text-gray-100 rounded-bl-lg'
-          "
+          v-if="m.role === 'user'"
+          class="max-w-[90%] sm:max-w-[80%] rounded-3xl rounded-br-lg px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap bg-emerald-500/20 border border-emerald-500/35 text-emerald-50"
         >
           {{ m.content }}
         </div>
+        <div
+          v-else
+          class="max-w-[90%] sm:max-w-[80%] rounded-3xl rounded-bl-lg px-4 py-3 text-sm leading-relaxed bg-gray-900 border border-gray-800 text-gray-100"
+          v-html="renderMarkdown(m.content)"
+        ></div>
       </div>
 
       <div v-if="isLoading" class="flex justify-start">
