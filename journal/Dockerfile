@@ -22,7 +22,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY . .
+COPY app ./app
 COPY --from=frontend-builder /build/dist /app/frontend/dist
 
 EXPOSE 8000

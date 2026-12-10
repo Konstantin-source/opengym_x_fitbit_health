@@ -1,0 +1,17 @@
+.git
+.gitignore
+.pytest_cache
+.env
+*.md
+**/__pycache__
+*.pyc
+*.pyo
+*.db
+*.db-shm
+*.db-wal
+**/.venv
+venv
+**/node_modules
+**/dist
+journal
+data
