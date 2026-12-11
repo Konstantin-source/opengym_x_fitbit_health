@@ -578,11 +578,12 @@ def compute_exercise_e1rm_trends(
 
 def compute_body_composition_summary(health_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute EWMA weight trend, weekly rate (kg/week), and Lean Body Mass (LBM)."""
+    sorted_rows = sorted(health_rows, key=lambda r: str(r.get("date") or "")[:10])
     series: list[dict[str, Any]] = []
     ewma: float | None = None
     alpha = 0.30
 
-    for row in health_rows:
+    for row in sorted_rows:
         d_str = str(row.get("date") or "")[:10]
         if not d_str:
             continue
@@ -1061,13 +1062,27 @@ def _load_enriched_health_rows(conn: Any) -> list[dict[str, Any]]:
             "SELECT date, weight_kg, body_fat_pct FROM body_metrics ORDER BY date ASC"
         ).fetchall()
     }
+    seen_dates: set[str] = set()
     for h_row in health_rows:
+        seen_dates.add(h_row["date"])
         bm = body_by_date.get(h_row["date"])
         if bm:
             if h_row.get("weight_kg") is None and bm.get("weight_kg") is not None:
                 h_row["weight_kg"] = bm["weight_kg"]
             if h_row.get("body_fat_pct") is None and bm.get("body_fat_pct") is not None:
                 h_row["body_fat_pct"] = bm["body_fat_pct"]
+
+    for d_str, bm in body_by_date.items():
+        if d_str not in seen_dates and (bm.get("weight_kg") is not None or bm.get("body_fat_pct") is not None):
+            health_rows.append(
+                {
+                    "date": d_str,
+                    "weight_kg": bm.get("weight_kg"),
+                    "body_fat_pct": bm.get("body_fat_pct"),
+                }
+            )
+
+    health_rows.sort(key=lambda r: str(r.get("date") or "")[:10])
     return health_rows
 
 
