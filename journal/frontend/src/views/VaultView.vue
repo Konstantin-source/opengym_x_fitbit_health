@@ -362,7 +362,7 @@ async function submitSetupPin(pin) {
       setupFirstPin.value = ''
       return
     }
-    setToken(data.vault_token)
+    setToken(data.vault_token || data.token)
     status.value.configured = true
     status.value.unlocked = true
     isUnlocked.value = true
@@ -399,7 +399,7 @@ async function submitUnlockPin() {
       pinDigits.value = ''
       return
     }
-    setToken(data.vault_token)
+    setToken(data.vault_token || data.token)
     status.value.unlocked = true
     isUnlocked.value = true
     pinDigits.value = ''
@@ -424,8 +424,10 @@ async function unlockWithBiometrics() {
       authError.value = 'Biometrie-Challenge fehlgeschlagen.'
       return
     }
-    const { challenge, credential_ids } = await chalRes.json()
-    const allowCredentials = (credential_ids || []).map((id) => ({
+    const chalData = await chalRes.json()
+    const challenge = chalData.challenge
+    const credIds = chalData.credential_ids || (chalData.allow_credentials || []).map((c) => c.id)
+    const allowCredentials = credIds.map((id) => ({
       type: 'public-key',
       id: base64urlToBytes(id),
     }))
@@ -448,7 +450,9 @@ async function unlockWithBiometrics() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        id: bytesToBase64url(assertion.rawId),
         credential_id: bytesToBase64url(assertion.rawId),
+        challenge,
         client_data_json: bytesToBase64url(assertion.response.clientDataJSON),
         authenticator_data: bytesToBase64url(assertion.response.authenticatorData),
       }),
@@ -459,7 +463,7 @@ async function unlockWithBiometrics() {
       return
     }
 
-    setToken(data.vault_token)
+    setToken(data.vault_token || data.token)
     status.value.unlocked = true
     isUnlocked.value = true
     pinDigits.value = ''
@@ -481,12 +485,14 @@ async function registerBiometricDevice(customLabel = '') {
   try {
     const chalRes = await vaultFetch('/api/vault/webauthn/challenge', { method: 'POST' })
     if (!chalRes.ok) throw new Error('Challenge failed')
-    const { challenge, credential_ids } = await chalRes.json()
+    const chalData = await chalRes.json()
+    const challenge = chalData.challenge
+    const credIds = chalData.credential_ids || (chalData.allow_credentials || []).map((c) => c.id)
 
     const userId = new Uint8Array(16)
     crypto.getRandomValues(userId)
 
-    const excludeCredentials = (credential_ids || []).map((id) => ({
+    const excludeCredentials = credIds.map((id) => ({
       type: 'public-key',
       id: base64urlToBytes(id),
     }))
@@ -508,7 +514,8 @@ async function registerBiometricDevice(customLabel = '') {
           { type: 'public-key', alg: -257 },
         ],
         authenticatorSelection: {
-          userVerification: 'preferred',
+          authenticatorAttachment: 'platform',
+          userVerification: 'required',
           residentKey: 'preferred',
         },
         excludeCredentials,
@@ -527,6 +534,8 @@ async function registerBiometricDevice(customLabel = '') {
       body: JSON.stringify({
         id: bytesToBase64url(cred.rawId),
         label,
+        challenge,
+        client_data_json: bytesToBase64url(cred.response.clientDataJSON),
       }),
     })
     if (regRes.ok) {

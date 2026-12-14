@@ -761,7 +761,10 @@ def _schedule_problem_extraction(entry_date: str, bind: Any = None) -> None:
                 cfg = session.get(VaultConfigEntity, 1)
                 sensitive_terms = json.loads(cfg.sensitive_terms_json or "[]") if cfg else []
                 people = [_serialize_person(p) for p in session.exec(select(PersonEntity)).all()]
-                themes = list(session.exec(select(ProblemThemeEntity)).all())
+                themes = [
+                    {"id": t.id, "title": t.title, "category": t.category, "summary": t.summary, "status": t.status}
+                    for t in session.exec(select(ProblemThemeEntity)).all()
+                ]
                 extract_problems_from_entry(
                     entry_date=entry_date,
                     text=text,

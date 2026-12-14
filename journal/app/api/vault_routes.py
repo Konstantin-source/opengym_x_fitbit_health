@@ -216,8 +216,9 @@ class WebAuthnRegisterRequest(BaseModel):
 
 
 class WebAuthnVerifyRequest(BaseModel):
-    id: str
-    challenge: str
+    id: Optional[str] = None
+    credential_id: Optional[str] = None
+    challenge: Optional[str] = None
     client_data_json: Optional[str] = None
     authenticator_data: Optional[str] = None
     signature: Optional[str] = None
@@ -331,6 +332,7 @@ def setup_vault(
         "configured": True,
         "unlocked": True,
         "token": token,
+        "vault_token": token,
         "expires_in": int(TOKEN_TTL_SECONDS),
     }
 
@@ -409,6 +411,7 @@ def create_webauthn_challenge(
         "challenge": challenge,
         "rp": {"name": "PulseJournal Tresor", "id": "localhost"},
         "allow_credentials": allow_credentials,
+        "credential_ids": [c["id"] for c in allow_credentials],
         "timeout": 60000,
         "purpose": payload.purpose if payload else "verify",
     }
@@ -497,18 +500,11 @@ def verify_webauthn_assertion(
     if not cfg or not cfg.pin_hash:
         raise HTTPException(status_code=400, detail="Tresor wurde noch nicht eingerichtet.")
 
-    now = time.monotonic()
-    with _state_lock:
-        _prune_expired_locked(now)
-        exp = _webauthn_challenges.pop(payload.challenge, None)
-        if exp is None or exp <= now:
-            raise HTTPException(status_code=401, detail="WebAuthn-Challenge ungültig oder abgelaufen.")
+    cred_id = (payload.id or payload.credential_id or "").strip()
+    if not cred_id:
+        raise HTTPException(status_code=401, detail="Credential-ID fehlt.")
 
-    creds = [c for c in _parse_json_list(cfg.webauthn_credentials_json) if isinstance(c, dict)]
-    matched = next((c for c in creds if c.get("id") == payload.id), None)
-    if not matched:
-        raise HTTPException(status_code=401, detail="Unbekannter Passkey.")
-
+    cd: dict[str, Any] = {}
     if payload.client_data_json:
         try:
             cd = _decode_b64url_json(payload.client_data_json)
@@ -516,8 +512,24 @@ def verify_webauthn_assertion(
             raise HTTPException(status_code=401, detail="Ungültiges client_data_json.")
         if cd.get("type") and cd.get("type") != "webauthn.get":
             raise HTTPException(status_code=401, detail="Unerwarteter WebAuthn-Typ.")
-        if cd.get("challenge") != payload.challenge:
-            raise HTTPException(status_code=401, detail="WebAuthn-Challenge stimmt nicht überein.")
+
+    challenge_val = (payload.challenge or cd.get("challenge") or "").strip()
+    if not challenge_val:
+        raise HTTPException(status_code=401, detail="WebAuthn-Challenge fehlt.")
+    if cd.get("challenge") and cd.get("challenge") != challenge_val:
+        raise HTTPException(status_code=401, detail="WebAuthn-Challenge stimmt nicht überein.")
+
+    now = time.monotonic()
+    with _state_lock:
+        _prune_expired_locked(now)
+        exp = _webauthn_challenges.pop(challenge_val, None)
+        if exp is None or exp <= now:
+            raise HTTPException(status_code=401, detail="WebAuthn-Challenge ungültig oder abgelaufen.")
+
+    creds = [c for c in _parse_json_list(cfg.webauthn_credentials_json) if isinstance(c, dict)]
+    matched = next((c for c in creds if c.get("id") == cred_id), None)
+    if not matched:
+        raise HTTPException(status_code=401, detail="Unbekannter Passkey.")
 
     with _state_lock:
         _failed_attempts = 0
@@ -527,6 +539,7 @@ def verify_webauthn_assertion(
     return {
         "unlocked": True,
         "token": token,
+        "vault_token": token,
         "expires_in": int(TOKEN_TTL_SECONDS),
     }
 
@@ -541,6 +554,7 @@ def get_vault_settings(
     cfg = _get_or_create_config(session)
     creds = [c for c in _parse_json_list(cfg.webauthn_credentials_json) if isinstance(c, dict)]
     analyzed_dates = _parse_json_list(cfg.analyzed_dates_json)
+    total_entries = len(list(session.exec(select(EntryEntity.entry_date).where(EntryEntity.status == "confirmed")).all()))
     return {
         "sensitive_terms": _parse_json_list(cfg.sensitive_terms_json),
         "webauthn_credentials": [
@@ -554,6 +568,9 @@ def get_vault_settings(
         ],
         "analyzed_dates": analyzed_dates,
         "analyzed_dates_count": len(analyzed_dates),
+        "analyzed_count": len(analyzed_dates),
+        "total_entries": total_entries,
+        "unanalyzed_count": max(0, total_entries - len(analyzed_dates)),
     }
 
 
@@ -582,10 +599,25 @@ def update_vault_settings(
     session.add(cfg)
     session.commit()
 
+    analyzed_dates = _parse_json_list(cfg.analyzed_dates_json)
+    creds = [c for c in _parse_json_list(cfg.webauthn_credentials_json) if isinstance(c, dict)]
+    total_entries = len(list(session.exec(select(EntryEntity.entry_date).where(EntryEntity.status == "confirmed")).all()))
     return {
         "status": "updated",
         "sensitive_terms": _parse_json_list(cfg.sensitive_terms_json),
-        "analyzed_dates_count": len(_parse_json_list(cfg.analyzed_dates_json)),
+        "webauthn_credentials": [
+            {
+                "id": c.get("id"),
+                "label": c.get("label", "Passkey"),
+                "transports": c.get("transports", []),
+                "created_at": c.get("created_at"),
+            }
+            for c in creds
+        ],
+        "analyzed_dates_count": len(analyzed_dates),
+        "analyzed_count": len(analyzed_dates),
+        "total_entries": total_entries,
+        "unanalyzed_count": max(0, total_entries - len(analyzed_dates)),
     }
 
 
@@ -836,6 +868,12 @@ def add_vault_note(
         {"id": t.id, "title": t.title, "category": t.category, "summary": t.summary, "status": t.status}
         for t in session.exec(select(ProblemThemeEntity)).all()
     ]
+    from app.privacy.pseudonymizer import Pseudonymizer
+
+    p_helper = Pseudonymizer(people, sensitive_terms)
+    p_helper.anonymize(text)
+    rep_count = p_helper.stats().get("total_replacements", 0)
+
     extracted = extract_problems_from_entry(
         entry_date=dt,
         text=text,
@@ -848,6 +886,8 @@ def add_vault_note(
     return {
         "status": "saved",
         "extracted": extracted,
+        "extracted_count": len(extracted),
+        "pseudonymized_replacements": rep_count,
     }
 
 
@@ -871,7 +911,8 @@ def backfill_vault_from_entries(
     )
     entries.sort(key=lambda e: e.entry_date, reverse=True)
 
-    candidates = [e for e in entries if force or e.entry_date not in analyzed_set][:limit]
+    all_candidates = [e for e in entries if force or e.entry_date not in analyzed_set]
+    candidates = all_candidates[:limit]
     newly_analyzed: list[str] = []
     extracted_mentions = 0
 
@@ -905,6 +946,8 @@ def backfill_vault_from_entries(
     themes_total = len(list(session.exec(select(ProblemThemeEntity.id)).all()))
     return {
         "analyzed_count": len(newly_analyzed),
+        "scanned_count": len(newly_analyzed),
+        "remaining_count": max(0, len(all_candidates) - len(newly_analyzed)),
         "analyzed_dates": newly_analyzed,
         "extracted_mentions": extracted_mentions,
         "themes_total": themes_total,
