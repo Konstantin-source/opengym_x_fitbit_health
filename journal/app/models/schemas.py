@@ -114,6 +114,8 @@ class WinEntity(SQLModel, table=True):
     cover_photo_id: Optional[int] = None
     pinned: bool = True
     is_favorite: bool = False
+    board_x: Optional[float] = None
+    board_y: Optional[float] = None
     created_at: datetime = SField(default_factory=utc_now)
 
 

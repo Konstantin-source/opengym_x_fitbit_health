@@ -19,6 +19,11 @@ def _run_lightweight_migrations(target_engine=engine):
         cols = {row[1] for row in conn.execute(text("PRAGMA table_info(entryentity)")).fetchall()}
         if cols and "review_pending" not in cols:
             conn.execute(text("ALTER TABLE entryentity ADD COLUMN review_pending BOOLEAN DEFAULT 0"))
+        win_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(winentity)")).fetchall()}
+        if win_cols and "board_x" not in win_cols:
+            conn.execute(text("ALTER TABLE winentity ADD COLUMN board_x REAL"))
+        if win_cols and "board_y" not in win_cols:
+            conn.execute(text("ALTER TABLE winentity ADD COLUMN board_y REAL"))
 
 
 def init_db():

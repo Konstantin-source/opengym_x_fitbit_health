@@ -2070,6 +2070,8 @@ def _serialize_win(w: WinEntity, photos: list[WinPhotoEntity], people_map: dict[
         "quote": w.quote,
         "pinned": w.pinned,
         "is_favorite": w.is_favorite,
+        "board_x": w.board_x,
+        "board_y": w.board_y,
         "cover_photo_id": cover.id if cover else None,
         "cover_thumb_url": f"{settings.base_path_prefix}/api/media/{cover.thumb_path}" if cover else None,
         "photos": [
@@ -2183,6 +2185,9 @@ class WinPatchPayload(BaseModel):
     person_ids: Optional[list[int]] = None
     is_favorite: Optional[bool] = None
     cover_photo_id: Optional[int] = None
+    board_x: Optional[float] = None
+    board_y: Optional[float] = None
+    reset_position: bool = False
 
 
 @router.post("/wins/assistant")
@@ -2324,6 +2329,14 @@ def update_win(win_id: int, payload: WinPatchPayload, session: Session = Depends
         val = getattr(payload, field)
         if val is not None:
             setattr(w, field, val)
+    if payload.reset_position:
+        w.board_x = None
+        w.board_y = None
+    else:
+        if payload.board_x is not None:
+            w.board_x = float(payload.board_x)
+        if payload.board_y is not None:
+            w.board_y = float(payload.board_y)
     if "goal_id" in payload.model_fields_set:
         w.goal_id = payload.goal_id or None
     if payload.person_ids is not None:
@@ -2334,6 +2347,30 @@ def update_win(win_id: int, payload: WinPatchPayload, session: Session = Depends
     people_map = {p.id: p for p in session.exec(select(PersonEntity)).all()}
     goals_map = {g.goal_id: g for g in session.exec(select(GoalEntity)).all()}
     return _serialize_win(w, photos, people_map, goals_map)
+
+
+class WinPositionItem(BaseModel):
+    id: int
+    board_x: Optional[float] = None
+    board_y: Optional[float] = None
+
+
+class WinPositionsBatchPayload(BaseModel):
+    positions: list[WinPositionItem] = []
+
+
+@router.post("/wins/positions")
+def batch_update_win_positions(payload: WinPositionsBatchPayload, session: Session = Depends(get_session)):
+    updated = 0
+    for item in payload.positions:
+        w = session.get(WinEntity, item.id)
+        if not w:
+            continue
+        w.board_x = float(item.board_x) if item.board_x is not None else None
+        w.board_y = float(item.board_y) if item.board_y is not None else None
+        updated += 1
+    session.commit()
+    return {"status": "ok", "updated": updated}
 
 
 @router.delete("/wins/{win_id}")

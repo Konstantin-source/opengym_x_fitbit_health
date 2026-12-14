@@ -2,11 +2,12 @@
 import { ref, computed, onMounted } from 'vue'
 import confetti from 'canvas-confetti'
 import AudioRecorder from '../components/AudioRecorder.vue'
+import PinboardCanvas from '../components/PinboardCanvas.vue'
 
 const wins = ref([])
 const allGoals = ref([])
 const stats = ref({ total: 0, this_year: 0, this_month: 0, favorites: 0 })
-const viewMode = ref('wall') // 'wall' | 'timeline' | 'hall'
+const viewMode = ref('board') // 'board' | 'wall' | 'timeline' | 'hall'
 const filterCategory = ref('')
 const searchQuery = ref('')
 
@@ -278,6 +279,36 @@ async function toggleFavorite(w, event) {
   await loadWins()
 }
 
+async function handleUpdatePosition({ id, board_x, board_y }) {
+  const target = wins.value.find((w) => w.id === id)
+  if (target) {
+    target.board_x = board_x
+    target.board_y = board_y
+  }
+  await fetch(`/api/wins/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ board_x, board_y }),
+  })
+}
+
+async function handleBatchPositions(positions) {
+  if (!positions?.length) return
+  const byId = new Map(positions.map((p) => [p.id, p]))
+  for (const w of wins.value) {
+    const p = byId.get(w.id)
+    if (p) {
+      w.board_x = p.board_x
+      w.board_y = p.board_y
+    }
+  }
+  await fetch('/api/wins/positions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ positions }),
+  })
+}
+
 async function uploadPhotosToWin(winId, files) {
   if (!files?.length) return
   isUploadingPhoto.value = true
@@ -514,8 +545,9 @@ onMounted(() => {
 
     <!-- Views & Filter Bar -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-gray-900/75 border border-gray-800 rounded-2xl p-2.5 text-xs">
-      <div class="grid grid-cols-3 sm:inline-flex rounded-xl bg-gray-950 p-1 border border-gray-800 w-full sm:w-auto">
-        <button @click="viewMode = 'wall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'wall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">📌 Wand</button>
+      <div class="grid grid-cols-2 sm:inline-flex rounded-xl bg-gray-950 p-1 border border-gray-800 w-full sm:w-auto gap-0.5">
+        <button @click="viewMode = 'board'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'board' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">📌 Interaktive Wand</button>
+        <button @click="viewMode = 'wall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'wall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🧱 Raster</button>
         <button @click="viewMode = 'timeline'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'timeline' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">⏳ Zeitstrahl</button>
         <button @click="viewMode = 'hall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'hall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🏆 Favoriten</button>
       </div>
@@ -534,8 +566,20 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- INTERACTIVE BOARD / HALL OF FAME CANVAS -->
+    <PinboardCanvas
+      v-if="viewMode === 'board' || viewMode === 'hall'"
+      :wins="wins"
+      :all-goals="allGoals"
+      :color-classes="colorClasses"
+      @select-win="openWin"
+      @toggle-favorite="toggleFavorite"
+      @update-position="handleUpdatePosition"
+      @batch-positions="handleBatchPositions"
+    />
+
     <!-- WALL VIEW (Corkboard Masonry) -->
-    <div v-if="viewMode === 'wall' || viewMode === 'hall'" class="corkboard-bg overflow-hidden rounded-3xl p-3 sm:p-6 border border-amber-900/40 shadow-inner min-h-[360px]">
+    <div v-else-if="viewMode === 'wall'" class="corkboard-bg overflow-hidden rounded-3xl p-3 sm:p-6 border border-amber-900/40 shadow-inner min-h-[360px]">
       <div v-if="!wins.length" class="text-center py-16 space-y-2">
         <div class="text-3xl">🏆</div>
         <p class="text-sm font-bold text-amber-100">Noch keine Wins in dieser Ansicht</p>
@@ -625,7 +669,8 @@ onMounted(() => {
     </div>
 
     <!-- Win Detail, Edit & Photo Gallery Modal -->
-    <div v-if="selectedWin" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="selectedWin = null">
+    <Teleport to="body">
+      <div v-if="selectedWin" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="selectedWin = null">
       <div class="bg-gray-900 border border-white/10 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-sheet-safe max-h-[90vh] overflow-y-auto overscroll-contain space-y-4 sheet-up">
         <div class="sheet-handle sm:hidden"></div>
         <div class="flex items-start justify-between gap-3">
@@ -746,10 +791,12 @@ onMounted(() => {
           <button @click="deleteSelectedWin" class="text-xs text-rose-400 hover:underline">Win löschen</button>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- Manual Win Create Modal -->
-    <div v-if="showCreateModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="showCreateModal = false">
+    <Teleport to="body">
+      <div v-if="showCreateModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="showCreateModal = false">
       <div class="bg-gray-900 border border-white/10 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-sheet-safe space-y-4 max-h-[90vh] overflow-y-auto overscroll-contain sheet-up">
         <div class="sheet-handle sm:hidden"></div>
         <h2 class="text-lg font-extrabold text-white">Win anpinnen</h2>
@@ -800,6 +847,7 @@ onMounted(() => {
           <button @click="createManualWin" class="px-5 py-2.5 rounded-2xl bg-amber-400 text-gray-950 text-xs font-black">📌 Anpinnen</button>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
   </div>
 </template>
