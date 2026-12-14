@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import EntryEditor from '../components/EntryEditor.vue'
 import WorkoutCard from '../components/WorkoutCard.vue'
+import BottomSheet from '../components/BottomSheet.vue'
 
 const router = useRouter()
 const mediaUrl = (path) => `${import.meta.env.BASE_URL}api/media/${path}`
@@ -390,34 +391,21 @@ onMounted(() => {
     </div>
 
     <!-- Day Detail Bottom-Sheet / Drawer -->
-    <div
-      v-if="selectedDayMeta"
-      class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-end md:items-stretch md:justify-end sheet-fade"
-      @click.self="selectedDayMeta = null"
+    <BottomSheet
+      :open="Boolean(selectedDayMeta)"
+      :title="isCreatingManual ? 'Neuer Eintrag' : (selectedEntry?.exists ? (selectedEntry.title || 'Tageseintrag') : 'Kein Eintrag')"
+      :subtitle="selectedDayMeta ? formatGermanDay(selectedDayMeta.date) : ''"
+      :expanded="isEditingDetail || isCreatingManual"
+      @close="selectedDayMeta = null"
     >
-      <div class="bg-gray-900 border-t md:border-t-0 md:border-l border-white/10 w-full md:max-w-lg rounded-t-3xl md:rounded-none p-4 sm:p-6 pb-sheet-safe max-h-[90vh] md:max-h-full overflow-y-auto overscroll-contain space-y-5 sheet-up">
-        <div class="sheet-handle md:hidden"></div>
-
-        <div class="flex items-start justify-between gap-3 border-b border-gray-800 pb-3">
-          <div class="min-w-0">
-            <span class="text-xs font-mono text-gray-400">{{ formatGermanDay(selectedDayMeta.date) }}</span>
-            <h2 class="text-lg sm:text-xl font-extrabold text-white truncate">
-              {{ isCreatingManual ? 'Neuer Eintrag' : (selectedEntry?.exists ? (selectedEntry.title || 'Tageseintrag') : 'Kein Eintrag') }}
-            </h2>
-          </div>
-          <button
-            @click="selectedDayMeta = null"
-            class="w-10 h-10 rounded-xl bg-gray-800 text-gray-300 font-bold shrink-0"
-            aria-label="Schließen"
-          >✕</button>
-        </div>
-
+      <div v-if="selectedDayMeta" class="space-y-5">
         <!-- Empty Day -->
         <div v-if="!selectedDayMeta.has_entry">
           <EntryEditor
             v-if="isCreatingManual"
             :entry-date="selectedDayMeta.date"
             :is-new="true"
+            :in-sheet="true"
             :all-goals="allGoals"
             :all-people="allPeople"
             @saved="handleEntrySaved"
@@ -475,6 +463,7 @@ onMounted(() => {
           v-else-if="selectedEntry?.exists && isEditingDetail"
           :entry-date="selectedEntry.entry_date"
           :entry="selectedEntry"
+          :in-sheet="true"
           :all-goals="allGoals"
           :all-people="allPeople"
           @saved="handleEntrySaved"
@@ -621,6 +610,6 @@ onMounted(() => {
           </div>
         </div>
       </div>
-    </div>
+    </BottomSheet>
   </div>
 </template>

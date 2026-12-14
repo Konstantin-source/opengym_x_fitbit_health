@@ -7,6 +7,7 @@ const props = defineProps({
   allGoals: { type: Array, default: () => [] },
   allPeople: { type: Array, default: () => [] },
   isNew: { type: Boolean, default: false },
+  inSheet: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['saved', 'deleted', 'cancel'])
@@ -718,7 +719,10 @@ async function deleteEntry() {
     </div>
 
     <!-- Sticky Bottom Action Bar -->
-    <div class="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-0 z-30 bg-gray-900/95 backdrop-blur-md border border-white/10 rounded-2xl shadow-2xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+    <div
+      class="z-30 bg-gray-900/95 backdrop-blur-md border border-white/10 rounded-2xl shadow-2xl p-2.5 flex flex-wrap items-center justify-between gap-2"
+      :class="inSheet ? 'sticky bottom-0' : 'sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:bottom-0'"
+    >
       <div class="flex items-center gap-2">
         <button
           type="button"

@@ -238,7 +238,7 @@ function initDraftSelections(draftObj) {
   })
   acceptedNewGoalIdx.value = goalSel
   const kanbanSel = {}
-  ;(d?.kanban_actions || []).forEach((_, idx) => {
+  ;(draftObj?.kanban_actions || []).forEach((_, idx) => {
     kanbanSel[idx] = true
   })
   acceptedKanbanIdx.value = kanbanSel
@@ -417,6 +417,8 @@ async function runCapture({ blob = null, duration = 0, mime = 'audio/webm', text
     proseView.value = 'prose'
 
     initDraftSelections(data.draft)
+    await checkExisting(false, true)
+    notifyAudioJobsChanged()
   } catch (err) {
     if (!navigator.onLine && text) {
       const q = JSON.parse(localStorage.getItem('journal_offline_queue') || '[]')

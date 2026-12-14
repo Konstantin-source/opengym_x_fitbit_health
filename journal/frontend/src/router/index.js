@@ -7,6 +7,7 @@ import PeopleView from '../views/PeopleView.vue'
 import ReviewView from '../views/ReviewView.vue'
 import KanbanView from '../views/KanbanView.vue'
 import ChatView from '../views/ChatView.vue'
+import VaultView from '../views/VaultView.vue'
 
 const routes = [
   { path: '/', name: 'Capture', component: CaptureView },
@@ -17,6 +18,7 @@ const routes = [
   { path: '/people', name: 'People', component: PeopleView },
   { path: '/review', name: 'Review', component: ReviewView },
   { path: '/chat', name: 'Chat', component: ChatView },
+  { path: '/vault', name: 'Vault', component: VaultView },
 ]
 
 const router = createRouter({

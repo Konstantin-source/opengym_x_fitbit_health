@@ -169,3 +169,44 @@ class KanbanCardEntity(SQLModel, table=True):
     cloned_from_id: Optional[int] = None
     created_at: datetime = SField(default_factory=utc_now)
     updated_at: datetime = SField(default_factory=utc_now)
+
+
+class VaultConfigEntity(SQLModel, table=True):
+    id: int = SField(default=1, primary_key=True)
+    pin_hash: str = ""
+    pin_salt: str = ""
+    sensitive_terms_json: str = "[]"
+    webauthn_credentials_json: str = "[]"
+    analyzed_dates_json: str = "[]"
+    updated_at: datetime = SField(default_factory=utc_now)
+
+
+class ProblemThemeEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    title: str = SField(index=True)
+    category: str = "Sonstiges"
+    emoji: str = "🫧"
+    color: str = "#8b5cf6"
+    summary: str = ""
+    intensity: float = 5.0
+    status: str = SField(default="active", index=True)
+    sub_factors_json: str = "[]"
+    suggestions_json: str = "[]"
+    user_notes: str = ""
+    first_seen_date: str = ""
+    last_seen_date: str = ""
+    mention_count: int = 1
+    created_at: datetime = SField(default_factory=utc_now)
+    updated_at: datetime = SField(default_factory=utc_now)
+
+
+class ProblemMentionEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    theme_id: int = SField(index=True)
+    entry_date: str = SField(index=True)
+    quote: str = ""
+    own_part: str = ""
+    intensity: int = 5
+    sentiment: str = "heavy"
+    source: str = "journal"
+    created_at: datetime = SField(default_factory=utc_now)

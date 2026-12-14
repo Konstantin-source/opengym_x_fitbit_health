@@ -9,7 +9,7 @@ const audioStatus = ref({ active_count: 0, error_count: 0, pending_reviews: [] }
 const showOverviewSheet = ref(false)
 let statusPollTimer = null
 
-const isMoreActive = computed(() => ['/wins', '/goals', '/people', '/chat'].includes(route.path))
+const isMoreActive = computed(() => ['/wins', '/goals', '/people', '/chat', '/vault'].includes(route.path))
 watch(
   () => route.path,
   () => {
@@ -149,6 +149,9 @@ onUnmounted(() => {
         </router-link>
         <router-link to="/chat" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/chat' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
           💬 Chat
+        </router-link>
+        <router-link to="/vault" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/vault' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
+          🔒 Reflexion
         </router-link>
       </nav>
 
@@ -319,6 +322,18 @@ onUnmounted(() => {
           <div>
             <div class="text-xs font-bold">Menschen</div>
             <div class="text-[10px] text-slate-400">Kontakte &amp; Graph</div>
+          </div>
+        </router-link>
+
+        <router-link
+          to="/vault"
+          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98]"
+          :class="route.path === '/vault' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
+        >
+          <span class="text-2xl">🔒</span>
+          <div class="min-w-0">
+            <div class="text-xs font-bold">Gedankenraum</div>
+            <div class="text-[10px] text-slate-400 truncate">Problemfelder &amp; Ängste • Geschützt</div>
           </div>
         </router-link>
 

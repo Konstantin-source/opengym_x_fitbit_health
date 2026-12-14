@@ -448,9 +448,12 @@ async def post_capture_entry(
     existing.pending_questions_json = json.dumps(result.followup_questions, ensure_ascii=False)
     existing.draft_payload_json = result.model_dump_json()
     existing.audio_clips_json = json.dumps(clips, ensure_ascii=False)
-    existing.status = "draft"
+    existing.status = "confirmed"
+    existing.review_pending = True
     existing.updated_at = _utc_now()
+    _sync_entry_relations_from_result(entry_date, result, session)
     session.commit()
+    _schedule_problem_extraction(entry_date, session.get_bind())
 
     return {
         "entry_date": entry_date,
@@ -739,6 +742,48 @@ _date_locks_guard = threading.Lock()
 _date_locks: dict[str, threading.Lock] = {}
 
 
+def _schedule_problem_extraction(entry_date: str, bind: Any = None) -> None:
+    """Runs pseudonymized problem/worry extraction in a background daemon thread."""
+    target_bind = bind or engine
+
+    def _worker():
+        try:
+            from app.models.schemas import ProblemThemeEntity, VaultConfigEntity
+            from app.rag.problems import extract_problems_from_entry
+
+            with Session(target_bind) as session:
+                entry = session.get(EntryEntity, entry_date)
+                if not entry:
+                    return
+                text = (entry.raw_transcript or entry.prose or "").strip()
+                if not text:
+                    return
+                cfg = session.get(VaultConfigEntity, 1)
+                sensitive_terms = json.loads(cfg.sensitive_terms_json or "[]") if cfg else []
+                people = [_serialize_person(p) for p in session.exec(select(PersonEntity)).all()]
+                themes = list(session.exec(select(ProblemThemeEntity)).all())
+                extract_problems_from_entry(
+                    entry_date=entry_date,
+                    text=text,
+                    existing_themes=themes,
+                    people=people,
+                    sensitive_terms=sensitive_terms,
+                    session=session,
+                    source="journal",
+                )
+                if not cfg:
+                    cfg = VaultConfigEntity(id=1)
+                    session.add(cfg)
+                analyzed = set(json.loads(cfg.analyzed_dates_json or "[]"))
+                analyzed.add(entry_date)
+                cfg.analyzed_dates_json = json.dumps(sorted(analyzed), ensure_ascii=False)
+                session.commit()
+        except Exception:
+            logger.exception("Background problem extraction failed for %s", entry_date)
+
+    threading.Thread(target=_worker, name=f"problem-extract-{entry_date}", daemon=True).start()
+
+
 def _get_date_lock(entry_date: str) -> threading.Lock:
     with _date_locks_guard:
         lock = _date_locks.get(entry_date)
@@ -937,6 +982,7 @@ def process_audio_job(job_id: int, bind: Any = None) -> None:
                     job.updated_at = _utc_now()
 
                 session.commit()
+                _schedule_problem_extraction(entry_date, target_bind)
         except Exception as exc:
             logger.exception("Audio background job %s failed: %s", job_id, exc)
             try:
@@ -1209,6 +1255,7 @@ def confirm_entry(entry_date: str, payload: ConfirmEntryRequest, session: Sessio
     session.flush()
     entry.draft_payload_json = _build_draft_from_entry(entry, session).model_dump_json()
     session.commit()
+    _schedule_problem_extraction(entry_date, session.get_bind())
 
     streak = compute_diary_streak(session)
     milestones = compute_milestone_candidates(session, entry_date)

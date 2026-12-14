@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import resume_pending_audio_jobs, router as api_router
+from app.api.vault_routes import router as vault_router
 from app.config import settings
 from app.db.database import init_db
 from scripts.seed_data import purge_demo_data
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="PulseJournal — Interaktives Lebens-Tagebuch", lifespan=lifespan)
 app.include_router(api_router, prefix="/api")
+app.include_router(vault_router, prefix="/api")
 
 
 @app.get("/health")
