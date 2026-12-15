@@ -83,30 +83,6 @@ async function startRecording() {
       }
     }
 
-    // Live waveform via WebAudio
-    try {
-      const AudioContextCls = window.AudioContext || window.webkitAudioContext
-      audioCtx = new AudioContextCls()
-      const source = audioCtx.createMediaStreamSource(activeStream)
-      analyser = audioCtx.createAnalyser()
-      analyser.fftSize = 64
-      source.connect(analyser)
-      const dataArray = new Uint8Array(analyser.frequencyBinCount)
-
-      const tick = () => {
-        if (!isRecording.value) return
-        analyser.getByteFrequencyData(dataArray)
-        const nextBars = []
-        for (let i = 0; i < 20; i++) {
-          const val = dataArray[i % dataArray.length] || 0
-          nextBars.push(Math.max(16, Math.min(100, Math.round((val / 255) * 100))))
-        }
-        bars.value = nextBars
-        animFrame = requestAnimationFrame(tick)
-      }
-      tick()
-    } catch {}
-
     // Wake Lock while recording
     if (navigator.wakeLock) {
       navigator.wakeLock.request('screen').then((wl) => { wakeLock = wl }).catch(() => {})
@@ -119,6 +95,37 @@ async function startRecording() {
     timerInterval = setInterval(() => {
       elapsedSeconds.value += 1
     }, 1000)
+
+    // Live waveform via WebAudio (start AFTER isRecording = true so tick() runs!)
+    try {
+      const AudioContextCls = window.AudioContext || window.webkitAudioContext
+      audioCtx = new AudioContextCls()
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume()
+      }
+      const source = audioCtx.createMediaStreamSource(activeStream)
+      analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 128
+      analyser.smoothingTimeConstant = 0.72
+      source.connect(analyser)
+      const dataArray = new Uint8Array(analyser.frequencyBinCount)
+
+      const tick = () => {
+        if (!isRecording.value || !analyser) return
+        analyser.getByteFrequencyData(dataArray)
+        const nextBars = []
+        for (let i = 0; i < 20; i++) {
+          const distFromCenter = Math.abs(i - 9.5) / 9.5
+          const binIdx = 1 + Math.min(15, Math.round(distFromCenter * 12))
+          const val = dataArray[binIdx] || 0
+          const boosted = Math.min(100, Math.round((val / 185) * 100))
+          nextBars.push(Math.max(16, boosted))
+        }
+        bars.value = nextBars
+        animFrame = requestAnimationFrame(tick)
+      }
+      tick()
+    } catch {}
   } catch (err) {
     cleanup()
     errorMsg.value = 'Mikrofon-Zugriff nicht möglich. Nutze „Sprachmemo hochladen“ oder Tippen.'
@@ -149,8 +156,10 @@ function cleanup() {
   timerInterval = null
   animFrame = null
   audioCtx = null
+  analyser = null
   wakeLock = null
   activeStream = null
+  bars.value = Array(20).fill(18)
 }
 
 onUnmounted(() => {
