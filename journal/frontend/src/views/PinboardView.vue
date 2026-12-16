@@ -7,7 +7,8 @@ import PinboardCanvas from '../components/PinboardCanvas.vue'
 const wins = ref([])
 const allGoals = ref([])
 const stats = ref({ total: 0, this_year: 0, this_month: 0, favorites: 0 })
-const viewMode = ref('board') // 'board' | 'wall' | 'timeline' | 'hall'
+const viewMode = ref('wall') // 'wall' | 'timeline' | 'hall'
+const showFullscreenBoard = ref(false)
 const filterCategory = ref('')
 const searchQuery = ref('')
 
@@ -399,9 +400,19 @@ onMounted(() => {
           <b class="text-amber-300">{{ stats.this_year }} Wins</b> dieses Jahr • {{ stats.this_month }} diesen Monat
         </p>
       </div>
-      <button @click="showCreateModal = true" class="px-4 py-2.5 rounded-2xl bg-amber-400 text-gray-950 text-xs font-black shadow-lg min-h-[44px]">
-        + Manuell anpinnen
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="showFullscreenBoard = true"
+          class="px-4 py-2.5 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 text-xs font-extrabold shadow-lg min-h-[44px] flex items-center gap-1.5 transition"
+        >
+          <span>📌</span>
+          <span>Board öffnen</span>
+        </button>
+        <button @click="showCreateModal = true" class="px-4 py-2.5 rounded-2xl bg-amber-400 text-gray-950 text-xs font-black shadow-lg min-h-[44px]">
+          + Manuell anpinnen
+        </button>
+      </div>
     </div>
 
     <!-- Voice & Text Win Assistant -->
@@ -545,11 +556,20 @@ onMounted(() => {
 
     <!-- Views & Filter Bar -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-gray-900/75 border border-gray-800 rounded-2xl p-2.5 text-xs">
-      <div class="grid grid-cols-2 sm:inline-flex rounded-xl bg-gray-950 p-1 border border-gray-800 w-full sm:w-auto gap-0.5">
-        <button @click="viewMode = 'board'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'board' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">📌 Interaktive Wand</button>
-        <button @click="viewMode = 'wall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'wall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🧱 Raster</button>
-        <button @click="viewMode = 'timeline'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'timeline' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">⏳ Zeitstrahl</button>
-        <button @click="viewMode = 'hall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'hall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🏆 Favoriten</button>
+      <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <div class="grid grid-cols-3 sm:inline-flex rounded-xl bg-gray-950 p-1 border border-gray-800 flex-1 sm:flex-none gap-0.5">
+          <button @click="viewMode = 'wall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'wall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🧱 Raster</button>
+          <button @click="viewMode = 'timeline'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'timeline' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">⏳ Zeitstrahl</button>
+          <button @click="viewMode = 'hall'; loadWins()" class="px-2.5 py-2 rounded-lg font-semibold transition" :class="viewMode === 'hall' ? 'bg-amber-400/20 text-amber-300' : 'text-gray-400'">🏆 Favoriten</button>
+        </div>
+        <button
+          type="button"
+          @click="showFullscreenBoard = true"
+          class="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 font-bold transition min-h-[38px] flex items-center gap-1.5"
+        >
+          <span>📌</span>
+          <span>Board öffnen</span>
+        </button>
       </div>
 
       <div class="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
@@ -566,20 +586,25 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- INTERACTIVE BOARD / HALL OF FAME CANVAS -->
-    <PinboardCanvas
-      v-if="viewMode === 'board' || viewMode === 'hall'"
-      :wins="wins"
-      :all-goals="allGoals"
-      :color-classes="colorClasses"
-      @select-win="openWin"
-      @toggle-favorite="toggleFavorite"
-      @update-position="handleUpdatePosition"
-      @batch-positions="handleBatchPositions"
-    />
+    <!-- FULLSCREEN INTERACTIVE BOARD MODAL -->
+    <Teleport to="body">
+      <PinboardCanvas
+        v-if="showFullscreenBoard"
+        fullscreen
+        :disable-esc="Boolean(selectedWin)"
+        :wins="wins"
+        :all-goals="allGoals"
+        :color-classes="colorClasses"
+        @close="showFullscreenBoard = false"
+        @select-win="openWin"
+        @toggle-favorite="toggleFavorite"
+        @update-position="handleUpdatePosition"
+        @batch-positions="handleBatchPositions"
+      />
+    </Teleport>
 
-    <!-- WALL VIEW (Corkboard Masonry) -->
-    <div v-else-if="viewMode === 'wall'" class="corkboard-bg overflow-hidden rounded-3xl p-3 sm:p-6 border border-amber-900/40 shadow-inner min-h-[360px]">
+    <!-- WALL / FAVORITES VIEW (Scrollable Corkboard Masonry) -->
+    <div v-if="viewMode === 'wall' || viewMode === 'hall'" class="corkboard-bg overflow-hidden rounded-3xl p-3 sm:p-6 border border-amber-900/40 shadow-inner min-h-[360px]">
       <div v-if="!wins.length" class="text-center py-16 space-y-2">
         <div class="text-3xl">🏆</div>
         <p class="text-sm font-bold text-amber-100">Noch keine Wins in dieser Ansicht</p>
@@ -670,7 +695,7 @@ onMounted(() => {
 
     <!-- Win Detail, Edit & Photo Gallery Modal -->
     <Teleport to="body">
-      <div v-if="selectedWin" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="selectedWin = null">
+      <div v-if="selectedWin" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="selectedWin = null">
       <div class="bg-gray-900 border border-white/10 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 pb-sheet-safe max-h-[90vh] overflow-y-auto overscroll-contain space-y-4 sheet-up">
         <div class="sheet-handle sm:hidden"></div>
         <div class="flex items-start justify-between gap-3">

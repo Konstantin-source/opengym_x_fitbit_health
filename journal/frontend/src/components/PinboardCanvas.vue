@@ -5,9 +5,11 @@ const props = defineProps({
   wins: { type: Array, default: () => [] },
   allGoals: { type: Array, default: () => [] },
   colorClasses: { type: Object, default: () => ({}) },
+  fullscreen: { type: Boolean, default: false },
+  disableEsc: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select-win', 'toggle-favorite', 'update-position', 'batch-positions'])
+const emit = defineEmits(['select-win', 'toggle-favorite', 'update-position', 'batch-positions', 'close'])
 
 const MIN_ZOOM = 0.45
 const MAX_ZOOM = 1.5
@@ -629,26 +631,54 @@ watch(
   }
 )
 
+let prevBodyOverflow = ''
+
+function onKeyDown(e) {
+  if (props.fullscreen && !props.disableEsc && e.key === 'Escape') {
+    emit('close')
+  }
+}
+
+function onWindowResize() {
+  if (!hasUserMovedCamera.value) {
+    fitToView()
+  }
+}
+
 onMounted(() => {
+  if (props.fullscreen && typeof document !== 'undefined') {
+    prevBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
   nextTick(() => fitToView())
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('resize', onWindowResize)
 })
 
 onUnmounted(() => {
+  if (props.fullscreen && typeof document !== 'undefined') {
+    document.body.style.overflow = prevBodyOverflow
+  }
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('resize', onWindowResize)
 })
 </script>
 
 <template>
-  <div class="corkboard-bg relative rounded-3xl border border-amber-900/45 shadow-2xl overflow-hidden select-none">
+  <div
+    class="corkboard-bg select-none overflow-hidden"
+    :class="fullscreen ? 'fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh]' : 'relative rounded-3xl border border-amber-900/45 shadow-2xl'"
+  >
     <!-- Top Floating Canvas Toolbar -->
     <div
       @pointerdown.stop
-      class="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 border-b border-amber-950/60 bg-stone-950/75 backdrop-blur-md text-xs"
+      class="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 border-b border-amber-950/60 bg-stone-950/85 backdrop-blur-md text-xs shrink-0"
     >
       <!-- Cluster Mode Switch -->
       <div class="inline-flex items-center rounded-xl bg-gray-950/90 p-1 border border-amber-500/20">
@@ -712,6 +742,17 @@ onUnmounted(() => {
         >
           ⌖ Einpassen
         </button>
+
+        <button
+          v-if="fullscreen"
+          type="button"
+          @click="emit('close')"
+          title="Vollbild-Board schließen (ESC)"
+          class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-100 font-bold transition min-h-[34px] flex items-center gap-1"
+        >
+          <span>✕</span>
+          <span>Schließen</span>
+        </button>
       </div>
     </div>
 
@@ -720,7 +761,8 @@ onUnmounted(() => {
       ref="viewportRef"
       @pointerdown="onBgPointerDown"
       @wheel.prevent="onWheel"
-      class="relative w-full h-[540px] sm:h-[640px] touch-none overflow-hidden cursor-grab active:cursor-grabbing"
+      class="relative w-full touch-none overflow-hidden cursor-grab active:cursor-grabbing"
+      :class="fullscreen ? 'flex-1 h-full' : 'h-[540px] sm:h-[640px]'"
     >
       <!-- Empty State -->
       <div v-if="!wins.length" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 space-y-2 pointer-events-none">
