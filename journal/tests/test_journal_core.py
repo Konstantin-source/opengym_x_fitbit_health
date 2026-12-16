@@ -798,3 +798,62 @@ def test_compress_audio_clip_fallback_and_ffmpeg_args(tmp_path, monkeypatch):
     assert "+faststart" in captured_cmd["cmd"]
     assert media_mod.resolve_media_path(res_comp["path"]).exists()
     assert not media_mod.resolve_media_path(clip["path"]).exists()
+
+
+def test_kanban_duration_assignment_and_settings(client):
+    # 1. Board returns default duration settings: 1h default + 0.5h & 2.5h options
+    board = client.get("/api/kanban/board")
+    assert board.status_code == 200
+    data = board.json()
+    assert data["duration_settings"]["default_duration_hours"] == 1.0
+    assert data["duration_settings"]["duration_options"] == [0.5, 1.0, 2.5]
+
+    # 2. Creating a card without duration assigns the default (1.0h)
+    c1 = client.post("/api/kanban/cards", json={"title": "Standard-Aufgabe"}).json()
+    assert c1["duration_hours"] == 1.0
+
+    # 3. Creating a card with explicit duration (2.5h) persists it
+    c2 = client.post("/api/kanban/cards", json={"title": "Tiefe Projektarbeit", "duration_hours": 2.5}).json()
+    assert c2["duration_hours"] == 2.5
+
+    # 4. Quick duration update via PATCH works
+    patched = client.patch(f"/api/kanban/cards/{c1['id']}", json={"duration_hours": 0.5})
+    assert patched.status_code == 200
+    assert patched.json()["card"]["duration_hours"] == 0.5
+
+    # 5. Moving cards to done reflects done_today_hours on board
+    client.patch(f"/api/kanban/cards/{c1['id']}", json={"status": "done", "auto_clone": False})
+    client.patch(f"/api/kanban/cards/{c2['id']}", json={"status": "done", "auto_clone": False})
+    board_after = client.get("/api/kanban/board").json()
+    assert board_after["done_today_count"] == 2
+    assert board_after["done_today_hours"] == 3.0
+
+    # 6. Customizing the 3 preset durations & default persists and applies to new cards
+    upd = client.patch("/api/kanban/settings", json={
+        "default_duration_hours": 1.5,
+        "duration_options": [0.5, 1.5, 3.0],
+    })
+    assert upd.status_code == 200
+    assert upd.json() == {"default_duration_hours": 1.5, "duration_options": [0.5, 1.5, 3.0]}
+
+    c3 = client.post("/api/kanban/cards", json={"title": "Nach neuem Standard"}).json()
+    assert c3["duration_hours"] == 1.5
+
+    # 7. Assistant fallback parses duration mentions (e.g. "zweieinhalb Stunden")
+    cmd = client.post("/api/kanban/assistant", data={"text": "Neues Todo: Klausur üben zweieinhalb Stunden"})
+    assert cmd.status_code == 200
+    actions = cmd.json()["actions"]
+    assert len(actions) == 1
+    assert actions[0]["duration_hours"] == 2.5
+
+    # 8. Categories (labels) can be renamed/recolored and deleted without re-seeding
+    lbl = client.post("/api/kanban/labels", json={"name": "Haushalt", "color": "#38bdf8"}).json()
+    upd_lbl = client.patch(f"/api/kanban/labels/{lbl['id']}", json={"name": "Zuhause", "color": "#10b981"})
+    assert upd_lbl.status_code == 200
+    assert upd_lbl.json()["name"] == "Zuhause"
+    assert upd_lbl.json()["color"] == "#10b981"
+
+    del_lbl = client.delete(f"/api/kanban/labels/{lbl['id']}")
+    assert del_lbl.status_code == 200
+    remaining_ids = [l["id"] for l in client.get("/api/kanban/board").json()["labels"]]
+    assert lbl["id"] not in remaining_ids

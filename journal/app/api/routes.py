@@ -46,6 +46,7 @@ from app.models.schemas import (
     InteractionEntity,
     KanbanCardEntity,
     KanbanLabelEntity,
+    KanbanSettingsEntity,
     PersonEntity,
     PersonRelationEntity,
     WinEntity,
@@ -151,6 +152,7 @@ def _get_done_tasks_for_date(session: Session, entry_date: str) -> list[dict]:
             "label_id": c.label_id,
             "label_name": labels_map[c.label_id].name if c.label_id in labels_map else None,
             "label_color": labels_map[c.label_id].color if c.label_id in labels_map else "#64748b",
+            "duration_hours": round(float(c.duration_hours or 1.0), 2),
             "done_date": c.done_date,
         }
         for c in cards
@@ -2568,15 +2570,78 @@ DEFAULT_KANBAN_LABELS = [
 
 
 def _ensure_default_kanban_labels(session: Session) -> list[KanbanLabelEntity]:
+    settings_row = _get_or_create_kanban_settings(session)
     labels = list(session.exec(select(KanbanLabelEntity)).all())
-    if not labels:
+    if not labels and not settings_row.labels_initialized:
         for idx, (name, color) in enumerate(DEFAULT_KANBAN_LABELS):
             lbl = KanbanLabelEntity(name=name, color=color, sort_order=idx)
             session.add(lbl)
+        settings_row.labels_initialized = True
+        session.add(settings_row)
         session.commit()
         labels = list(session.exec(select(KanbanLabelEntity)).all())
+    elif labels and not settings_row.labels_initialized:
+        settings_row.labels_initialized = True
+        session.add(settings_row)
+        session.commit()
     labels.sort(key=lambda l: (l.sort_order, l.id or 0))
     return labels
+
+
+DEFAULT_KANBAN_DURATION_OPTIONS = [0.5, 1.0, 2.5]
+DEFAULT_KANBAN_DURATION_HOURS = 1.0
+
+
+def _normalize_duration_hours(value: Optional[float], fallback: float = DEFAULT_KANBAN_DURATION_HOURS) -> float:
+    if value is None:
+        return round(float(fallback), 2)
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return round(float(fallback), 2)
+    if num <= 0:
+        return round(float(fallback), 2)
+    return round(max(0.25, min(24.0, num)), 2)
+
+
+def _get_or_create_kanban_settings(session: Session) -> KanbanSettingsEntity:
+    row = session.get(KanbanSettingsEntity, 1)
+    if not row:
+        row = KanbanSettingsEntity(
+            id=1,
+            default_duration_hours=DEFAULT_KANBAN_DURATION_HOURS,
+            duration_options_json=json.dumps(DEFAULT_KANBAN_DURATION_OPTIONS),
+        )
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+    return row
+
+
+def _serialize_kanban_settings(row: KanbanSettingsEntity) -> dict:
+    try:
+        raw_opts = json.loads(row.duration_options_json or "[]")
+    except Exception:
+        raw_opts = []
+    options: list[float] = []
+    for item in raw_opts:
+        norm = _normalize_duration_hours(item, fallback=0.0)
+        if norm > 0 and norm not in options:
+            options.append(norm)
+    if len(options) < 3:
+        for fallback_opt in DEFAULT_KANBAN_DURATION_OPTIONS:
+            if fallback_opt not in options:
+                options.append(fallback_opt)
+            if len(options) >= 3:
+                break
+    options = options[:5]
+    default_h = _normalize_duration_hours(row.default_duration_hours, DEFAULT_KANBAN_DURATION_HOURS)
+    if default_h not in options:
+        default_h = options[1] if len(options) > 1 else options[0]
+    return {
+        "default_duration_hours": default_h,
+        "duration_options": options,
+    }
 
 
 def _serialize_kanban_label(lbl: KanbanLabelEntity) -> dict:
@@ -2593,6 +2658,7 @@ def _serialize_kanban_card(c: KanbanCardEntity, labels_map: dict[int, KanbanLabe
         "label_id": c.label_id,
         "label_name": lbl.name if lbl else None,
         "label_color": lbl.color if lbl else "#64748b",
+        "duration_hours": _normalize_duration_hours(c.duration_hours, DEFAULT_KANBAN_DURATION_HOURS),
         "position": c.position,
         "done_date": c.done_date,
         "cloned_from_id": c.cloned_from_id,
@@ -2626,6 +2692,7 @@ def _apply_status_transition(
                 description="",
                 status="todo",
                 label_id=card.label_id,
+                duration_hours=_normalize_duration_hours(card.duration_hours, DEFAULT_KANBAN_DURATION_HOURS),
                 position=next_pos,
                 cloned_from_id=card.id,
             )
@@ -2654,6 +2721,7 @@ def _load_open_kanban_tasks_and_labels(session: Session) -> tuple[list[dict], li
             "status": c.status,
             "label_id": c.label_id,
             "label_name": labels_map.get(c.label_id) if c.label_id else None,
+            "duration_hours": _normalize_duration_hours(c.duration_hours, DEFAULT_KANBAN_DURATION_HOURS),
         }
         for c in open_cards[:50]
     ]
@@ -2672,10 +2740,13 @@ def _apply_kanban_actions(
     deleted = 0
     now_dt = _utc_now()
     done_dt = default_done_date or date.today().isoformat()
+    ksettings = _serialize_kanban_settings(_get_or_create_kanban_settings(session))
+    default_duration = ksettings["default_duration_hours"]
 
     for act in actions:
         act_type = act.action
         target_status = act.status if act.status in ("todo", "in_progress", "done") else "todo"
+        act_duration = getattr(act, "duration_hours", None)
 
         if act_type == "create":
             title = (act.title or "").strip()
@@ -2690,6 +2761,7 @@ def _apply_kanban_actions(
                 description=(act.description or "").strip(),
                 status=target_status,
                 label_id=act.label_id,
+                duration_hours=_normalize_duration_hours(act_duration, default_duration),
                 position=next_pos,
                 done_date=done_dt if target_status == "done" else None,
                 created_at=now_dt,
@@ -2708,12 +2780,14 @@ def _apply_kanban_actions(
                 card.description = act.description.strip()
             if act.label_id is not None:
                 card.label_id = act.label_id
+            if act_duration is not None:
+                card.duration_hours = _normalize_duration_hours(act_duration, default_duration)
             if card.status != target_status:
                 col_cards = list(
                     session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == target_status)).all()
                 )
                 card.position = max((c.position for c in col_cards), default=-1) + 1
-                _apply_kanban_done_transition(
+                _apply_status_transition(
                     session,
                     card,
                     target_status,
@@ -2738,18 +2812,57 @@ def _apply_kanban_actions(
 def get_kanban_board(session: Session = Depends(get_session)):
     labels = _ensure_default_kanban_labels(session)
     labels_map = {l.id: l for l in labels}
+    settings_row = _get_or_create_kanban_settings(session)
     cards = list(session.exec(select(KanbanCardEntity)).all())
     cards.sort(key=lambda c: (c.position, c.id or 0))
     today_str = date.today().isoformat()
-    done_today_count = sum(1 for c in cards if c.status == "done" and c.done_date == today_str)
+    done_today_cards = [c for c in cards if c.status == "done" and c.done_date == today_str]
+    done_today_count = len(done_today_cards)
+    done_today_hours = round(
+        sum(_normalize_duration_hours(c.duration_hours, DEFAULT_KANBAN_DURATION_HOURS) for c in done_today_cards),
+        2,
+    )
     archived_done_count = sum(1 for c in cards if c.status == "done" and c.done_date != today_str)
     return {
         "today": today_str,
         "labels": [_serialize_kanban_label(l) for l in labels],
         "cards": [_serialize_kanban_card(c, labels_map) for c in cards],
         "done_today_count": done_today_count,
+        "done_today_hours": done_today_hours,
         "archived_done_count": archived_done_count,
+        "duration_settings": _serialize_kanban_settings(settings_row),
     }
+
+
+class KanbanSettingsUpdate(BaseModel):
+    default_duration_hours: float = Field(default=1.0, ge=0.25, le=24.0)
+    duration_options: list[float] = Field(default_factory=lambda: [0.5, 1.0, 2.5])
+
+
+@router.patch("/kanban/settings")
+def update_kanban_settings(payload: KanbanSettingsUpdate, session: Session = Depends(get_session)):
+    options: list[float] = []
+    for raw in payload.duration_options:
+        norm = _normalize_duration_hours(raw, fallback=0.0)
+        if norm > 0 and norm not in options:
+            options.append(norm)
+    if len(options) < 2:
+        raise HTTPException(status_code=400, detail="Bitte mindestens 2 unterschiedliche Zeit-Optionen angeben.")
+    options = options[:5]
+
+    default_h = _normalize_duration_hours(payload.default_duration_hours, options[0])
+    if default_h not in options:
+        options.append(default_h)
+        options = options[:5]
+
+    row = _get_or_create_kanban_settings(session)
+    row.default_duration_hours = default_h
+    row.duration_options_json = json.dumps(options)
+    row.updated_at = _utc_now()
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _serialize_kanban_settings(row)
 
 
 @router.post("/kanban/assistant")
@@ -2834,6 +2947,29 @@ def create_kanban_label(payload: KanbanLabelCreate, session: Session = Depends(g
     return _serialize_kanban_label(lbl)
 
 
+class KanbanLabelUpdate(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+
+
+@router.patch("/kanban/labels/{label_id}")
+def update_kanban_label(label_id: int, payload: KanbanLabelUpdate, session: Session = Depends(get_session)):
+    lbl = session.get(KanbanLabelEntity, label_id)
+    if not lbl:
+        raise HTTPException(status_code=404, detail="Label nicht gefunden.")
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Label-Name darf nicht leer sein.")
+        lbl.name = name
+    if payload.color is not None and payload.color.strip():
+        lbl.color = payload.color.strip()
+    session.add(lbl)
+    session.commit()
+    session.refresh(lbl)
+    return _serialize_kanban_label(lbl)
+
+
 @router.delete("/kanban/labels/{label_id}")
 def delete_kanban_label(label_id: int, session: Session = Depends(get_session)):
     lbl = session.get(KanbanLabelEntity, label_id)
@@ -2851,12 +2987,14 @@ class KanbanCardCreate(BaseModel):
     description: str = ""
     status: str = "todo"
     label_id: Optional[int] = None
+    duration_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     cloned_from_id: Optional[int] = None
 
 
 @router.post("/kanban/cards")
 def create_kanban_card(payload: KanbanCardCreate, session: Session = Depends(get_session)):
     _ensure_default_kanban_labels(session)
+    ksettings = _serialize_kanban_settings(_get_or_create_kanban_settings(session))
     status = payload.status if payload.status in ("todo", "in_progress", "done") else "todo"
     existing_in_col = list(session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == status)).all())
     next_pos = max((c.position for c in existing_in_col), default=-1) + 1
@@ -2865,6 +3003,7 @@ def create_kanban_card(payload: KanbanCardCreate, session: Session = Depends(get
         description=payload.description.strip(),
         status=status,
         label_id=payload.label_id,
+        duration_hours=_normalize_duration_hours(payload.duration_hours, ksettings["default_duration_hours"]),
         position=next_pos,
         done_date=date.today().isoformat() if status == "done" else None,
         cloned_from_id=payload.cloned_from_id,
@@ -2881,6 +3020,7 @@ class KanbanCardUpdate(BaseModel):
     description: Optional[str] = None
     status: Optional[str] = None
     label_id: Optional[int] = None
+    duration_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     position: Optional[int] = None
     done_date: Optional[str] = None
     auto_clone: bool = True
@@ -2898,6 +3038,8 @@ def update_kanban_card(card_id: int, payload: KanbanCardUpdate, session: Session
         card.description = payload.description.strip()
     if "label_id" in payload.model_fields_set:
         card.label_id = payload.label_id
+    if payload.duration_hours is not None:
+        card.duration_hours = _normalize_duration_hours(payload.duration_hours, card.duration_hours or DEFAULT_KANBAN_DURATION_HOURS)
     if payload.position is not None:
         card.position = payload.position
 

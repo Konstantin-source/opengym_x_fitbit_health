@@ -62,6 +62,7 @@ class KanbanActionSuggestion(BaseModel):
     description: str = ""
     status: Literal["todo", "in_progress", "done"] = "todo"
     label_id: Optional[int] = None
+    duration_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     reason: str = ""
 
 

@@ -24,6 +24,14 @@ def _run_lightweight_migrations(target_engine=engine):
             conn.execute(text("ALTER TABLE winentity ADD COLUMN board_x REAL"))
         if win_cols and "board_y" not in win_cols:
             conn.execute(text("ALTER TABLE winentity ADD COLUMN board_y REAL"))
+        kanban_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(kanbancardentity)")).fetchall()}
+        if kanban_cols and "duration_hours" not in kanban_cols:
+            conn.execute(text("ALTER TABLE kanbancardentity ADD COLUMN duration_hours REAL DEFAULT 1.0"))
+        if kanban_cols:
+            conn.execute(text("UPDATE kanbancardentity SET duration_hours = 1.0 WHERE duration_hours IS NULL OR duration_hours <= 0"))
+        kset_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(kanbansettingsentity)")).fetchall()}
+        if kset_cols and "labels_initialized" not in kset_cols:
+            conn.execute(text("ALTER TABLE kanbansettingsentity ADD COLUMN labels_initialized BOOLEAN DEFAULT 0"))
 
 
 def init_db():

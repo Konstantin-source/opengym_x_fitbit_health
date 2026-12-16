@@ -10,6 +10,7 @@ const labels = ref([])
 const cards = ref([])
 const boardToday = ref(new Date().toISOString().slice(0, 10))
 const doneTodayCount = ref(0)
+const doneTodayHours = ref(0)
 const archivedDoneCount = ref(0)
 const selectedLabelId = ref(null)
 const activeMobileCol = ref('todo')
@@ -18,10 +19,21 @@ const isLoading = ref(true)
 const toastMsg = ref('')
 const errorMsg = ref('')
 
+// Time / duration presets (default: 1h + two other quick options, customizable)
+const durationOptions = ref([0.5, 1, 2.5])
+const defaultDurationHours = ref(1)
+const showDurationSettings = ref(false)
+const editDurationOptions = ref([0.5, 1, 2.5])
+const editDefaultDurationIdx = ref(1)
+const savingDurationSettings = ref(false)
+const quickDurationCardId = ref(null)
+const quickCustomDuration = ref('')
+
 // New card inline composer (also used for cancel-safe "Next Step" after Done)
 const addingInCol = ref(null)
 const newCardTitle = ref('')
 const newCardLabelId = ref(null)
+const newCardDuration = ref(1)
 const nextStepSourceCard = ref(null)
 const newCardInputRef = ref(null)
 
@@ -30,12 +42,16 @@ const editingCardId = ref(null)
 const editTitle = ref('')
 const editDesc = ref('')
 const editLabelId = ref(null)
+const editDuration = ref(1)
 const editInputRef = ref(null)
 
-// New label form
+// Category / Label management
 const showNewLabel = ref(false)
 const newLabelName = ref('')
 const newLabelColor = ref('#38bdf8')
+const editingLabelId = ref(null)
+const editLabelName = ref('')
+const editLabelColor = ref('#38bdf8')
 const labelPalette = ['#eab308', '#10b981', '#ec4899', '#3b82f6', '#a855f7', '#f97316', '#f59e0b', '#ef4444', '#38bdf8', '#14b8a6']
 
 // Voice & Text Todo Assistant
@@ -72,6 +88,7 @@ async function runTodoAssistant({ text = null, blob = null, duration = 0, mime =
       summary: data.summary || '',
       actions: (data.actions || []).map((a) => ({
         ...a,
+        duration_hours: a.duration_hours ?? (a.action === 'create' ? defaultDurationHours.value : null),
         selected: true,
       })),
     }
@@ -99,6 +116,7 @@ async function applyProposedTodos() {
       description: a.description || '',
       status: a.status || 'todo',
       label_id: a.label_id ?? null,
+      duration_hours: a.duration_hours != null ? Number(a.duration_hours) : null,
       reason: a.reason || '',
     }))
   if (!chosen.length) return
@@ -174,6 +192,110 @@ function formatGermanDate(isoStr) {
   }
 }
 
+function formatDuration(hours) {
+  const num = Number(hours)
+  if (!Number.isFinite(num) || num <= 0) return `${String(defaultDurationHours.value).replace('.', ',')} h`
+  const rounded = Math.round(num * 100) / 100
+  return `${String(rounded).replace('.', ',')} h`
+}
+
+function durationBadgeClass(hours) {
+  const num = Number(hours) || 1
+  if (num < 1) return 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+  if (num > 1.5) return 'bg-violet-500/15 border-violet-500/35 text-violet-200'
+  return 'bg-sky-500/15 border-sky-500/30 text-sky-200'
+}
+
+function totalHoursForCol(colKey) {
+  const sum = cardsForCol(colKey).reduce((acc, c) => acc + (Number(c.duration_hours) || defaultDurationHours.value), 0)
+  return Math.round(sum * 100) / 100
+}
+
+function openDurationSettings() {
+  showDurationSettings.value = !showDurationSettings.value
+  if (showDurationSettings.value) {
+    showNewLabel.value = false
+    const opts = [...durationOptions.value]
+    while (opts.length < 3) opts.push(1)
+    editDurationOptions.value = opts.slice(0, 3)
+    const defIdx = editDurationOptions.value.findIndex((v) => Math.abs(v - defaultDurationHours.value) < 0.001)
+    editDefaultDurationIdx.value = defIdx >= 0 ? defIdx : 1
+  }
+}
+
+async function saveDurationSettings() {
+  const cleaned = editDurationOptions.value.map((v) => {
+    const n = Number(String(v).replace(',', '.'))
+    return Number.isFinite(n) && n > 0 ? Math.round(Math.max(0.25, Math.min(24, n)) * 100) / 100 : null
+  })
+  if (cleaned.some((v) => v === null)) {
+    errorMsg.value = 'Bitte gültige Stundenzahlen (z. B. 0,5 / 1 / 2,5) eingeben.'
+    return
+  }
+  const unique = [...new Set(cleaned)]
+  if (unique.length < 2) {
+    errorMsg.value = 'Bitte mindestens zwei unterschiedliche Zeit-Optionen angeben.'
+    return
+  }
+  const chosenDefault = cleaned[editDefaultDurationIdx.value] ?? cleaned[1] ?? cleaned[0]
+  savingDurationSettings.value = true
+  errorMsg.value = ''
+  try {
+    const res = await fetch('/api/kanban/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        default_duration_hours: chosenDefault,
+        duration_options: unique,
+      }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.detail || 'Zeit-Optionen konnten nicht gespeichert werden.')
+    }
+    const data = await res.json()
+    durationOptions.value = data.duration_options || [0.5, 1, 2.5]
+    defaultDurationHours.value = data.default_duration_hours || 1
+    showDurationSettings.value = false
+    showToast(`⏱️ Zeit-Optionen gespeichert (Standard: ${formatDuration(defaultDurationHours.value)}).`)
+  } catch (e) {
+    errorMsg.value = e.message
+  } finally {
+    savingDurationSettings.value = false
+  }
+}
+
+function resetDurationSettingsForm() {
+  editDurationOptions.value = [0.5, 1, 2.5]
+  editDefaultDurationIdx.value = 1
+}
+
+function toggleQuickDuration(card) {
+  if (quickDurationCardId.value === card.id) {
+    quickDurationCardId.value = null
+    return
+  }
+  quickDurationCardId.value = card.id
+  quickCustomDuration.value = String(card.duration_hours ?? defaultDurationHours.value)
+}
+
+async function setCardDuration(card, hours) {
+  const num = Number(String(hours).replace(',', '.'))
+  if (!Number.isFinite(num) || num <= 0) return
+  const clamped = Math.round(Math.max(0.25, Math.min(24, num)) * 100) / 100
+  quickDurationCardId.value = null
+  // Optimistic update
+  cards.value = cards.value.map((c) => (c.id === card.id ? { ...c, duration_hours: clamped } : c))
+  const res = await fetch(`/api/kanban/cards/${card.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ duration_hours: clamped }),
+  })
+  if (res.ok) {
+    await fetchBoard()
+  }
+}
+
 async function fetchBoard() {
   isLoading.value = true
   errorMsg.value = ''
@@ -185,7 +307,18 @@ async function fetchBoard() {
     labels.value = data.labels || []
     cards.value = data.cards || []
     doneTodayCount.value = data.done_today_count || 0
+    doneTodayHours.value = data.done_today_hours ?? cards.value
+      .filter((c) => c.status === 'done' && c.done_date === boardToday.value)
+      .reduce((acc, c) => acc + (Number(c.duration_hours) || 1), 0)
     archivedDoneCount.value = data.archived_done_count ?? cards.value.filter((c) => c.status === 'done' && c.done_date !== boardToday.value).length
+    if (data.duration_settings) {
+      if (Array.isArray(data.duration_settings.duration_options) && data.duration_settings.duration_options.length) {
+        durationOptions.value = data.duration_settings.duration_options
+      }
+      if (data.duration_settings.default_duration_hours) {
+        defaultDurationHours.value = data.duration_settings.default_duration_hours
+      }
+    }
     if (!newCardLabelId.value && labels.value.length) {
       newCardLabelId.value = labels.value[0].id
     }
@@ -258,10 +391,12 @@ async function focusNewCardInput() {
 
 async function openAddCard(colKey, sourceCard = null) {
   editingCardId.value = null
+  quickDurationCardId.value = null
   addingInCol.value = colKey
   newCardTitle.value = ''
   nextStepSourceCard.value = sourceCard
   newCardLabelId.value = sourceCard ? sourceCard.label_id : (selectedLabelId.value ?? (labels.value[0]?.id || null))
+  newCardDuration.value = sourceCard?.duration_hours ?? defaultDurationHours.value
   if (sourceCard) {
     activeMobileCol.value = colKey
   }
@@ -271,12 +406,17 @@ async function openAddCard(colKey, sourceCard = null) {
 function cancelAddCard() {
   addingInCol.value = null
   newCardTitle.value = ''
+  newCardDuration.value = defaultDurationHours.value
   nextStepSourceCard.value = null
 }
 
 async function createCard(colKey) {
   const title = newCardTitle.value.trim()
   if (!title) return
+  const parsedDuration = Number(String(newCardDuration.value).replace(',', '.'))
+  const durationHours = Number.isFinite(parsedDuration) && parsedDuration > 0
+    ? Math.round(Math.max(0.25, Math.min(24, parsedDuration)) * 100) / 100
+    : defaultDurationHours.value
   const res = await fetch('/api/kanban/cards', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -284,6 +424,7 @@ async function createCard(colKey) {
       title,
       status: colKey,
       label_id: newCardLabelId.value,
+      duration_hours: durationHours,
       cloned_from_id: nextStepSourceCard.value?.id || null,
     }),
   })
@@ -295,15 +436,18 @@ async function createCard(colKey) {
 
 function onCardClick(card) {
   if (justDragged || editingCardId.value === card.id) return
+  quickDurationCardId.value = null
   startEditCard(card)
 }
 
 async function startEditCard(card) {
   cancelAddCard()
+  quickDurationCardId.value = null
   editingCardId.value = card.id
   editTitle.value = card.title
   editDesc.value = card.description || ''
   editLabelId.value = card.label_id
+  editDuration.value = card.duration_hours ?? defaultDurationHours.value
   await nextTick()
   const el = Array.isArray(editInputRef.value) ? editInputRef.value[0] : editInputRef.value
   if (el) {
@@ -313,6 +457,10 @@ async function startEditCard(card) {
 }
 
 async function saveEditCard(cardId) {
+  const parsedDuration = Number(String(editDuration.value).replace(',', '.'))
+  const durationHours = Number.isFinite(parsedDuration) && parsedDuration > 0
+    ? Math.round(Math.max(0.25, Math.min(24, parsedDuration)) * 100) / 100
+    : defaultDurationHours.value
   const res = await fetch(`/api/kanban/cards/${cardId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -320,6 +468,7 @@ async function saveEditCard(cardId) {
       title: editTitle.value.trim() || 'Ohne Titel',
       description: editDesc.value,
       label_id: editLabelId.value,
+      duration_hours: durationHours,
     }),
   })
   if (res.ok) {
@@ -362,7 +511,45 @@ async function createLabel() {
   })
   if (res.ok) {
     newLabelName.value = ''
-    showNewLabel.value = false
+    showToast(`🏷️ Kategorie „${name}“ angelegt.`)
+    await fetchBoard()
+  }
+}
+
+function startEditLabel(lbl) {
+  editingLabelId.value = lbl.id
+  editLabelName.value = lbl.name
+  editLabelColor.value = lbl.color || '#38bdf8'
+}
+
+function cancelEditLabel() {
+  editingLabelId.value = null
+  editLabelName.value = ''
+}
+
+async function saveEditLabel(labelId) {
+  const name = editLabelName.value.trim()
+  if (!name) return
+  const res = await fetch(`/api/kanban/labels/${labelId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, color: editLabelColor.value }),
+  })
+  if (res.ok) {
+    editingLabelId.value = null
+    showToast(`✓ Kategorie „${name}“ aktualisiert.`)
+    await fetchBoard()
+  }
+}
+
+async function deleteLabel(lbl) {
+  const res = await fetch(`/api/kanban/labels/${lbl.id}`, { method: 'DELETE' })
+  if (res.ok) {
+    if (selectedLabelId.value === lbl.id) selectedLabelId.value = null
+    if (newCardLabelId.value === lbl.id) newCardLabelId.value = null
+    if (editLabelId.value === lbl.id) editLabelId.value = null
+    if (editingLabelId.value === lbl.id) editingLabelId.value = null
+    showToast(`🗑️ Kategorie „${lbl.name}“ gelöscht.`)
     await fetchBoard()
   }
 }
@@ -509,7 +696,7 @@ onMounted(fetchBoard)
         <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight flex flex-wrap items-center gap-2">
           <span>{{ showArchive ? '📦 Kanban Archiv' : '🗂️ Kanban Board' }}</span>
           <span v-if="!showArchive && doneTodayCount > 0" class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-            ✓ {{ doneTodayCount }} heute
+            ✓ {{ doneTodayCount }} heute · {{ formatDuration(doneTodayHours) }}
           </span>
         </h1>
         <p class="text-xs text-gray-400 mt-0.5">
@@ -548,37 +735,202 @@ onMounted(fetchBoard)
           </label>
           <button
             type="button"
-            @click="showNewLabel = !showNewLabel"
-            class="px-3.5 py-2 rounded-xl bg-gray-900 border border-gray-800 hover:border-gray-700 text-xs font-semibold text-gray-300 transition min-h-[42px]"
+            @click="openDurationSettings"
+            class="px-3.5 py-2 rounded-xl border text-xs font-semibold transition min-h-[42px] flex items-center gap-1.5"
+            :class="showDurationSettings ? 'bg-sky-500/20 border-sky-500/45 text-sky-200' : 'bg-gray-900 border-gray-800 hover:border-gray-700 text-gray-300'"
           >
-            + Label
+            <span>⏱️</span>
+            <span>Zeiten</span>
+          </button>
+          <button
+            type="button"
+            @click="showNewLabel = !showNewLabel; if (showNewLabel) showDurationSettings = false"
+            class="px-3.5 py-2 rounded-xl border text-xs font-semibold transition min-h-[42px] flex items-center gap-1.5"
+            :class="showNewLabel ? 'bg-sky-500/20 border-sky-500/45 text-sky-200' : 'bg-gray-900 border-gray-800 hover:border-gray-700 text-gray-300'"
+          >
+            <span>🏷️</span>
+            <span>Kategorien</span>
           </button>
         </template>
       </div>
     </div>
 
-    <!-- New Label Form -->
-    <div v-if="showNewLabel && !showArchive" class="p-4 rounded-2xl bg-gray-900 border border-gray-800 flex flex-wrap items-center gap-3">
-      <input
-        v-model="newLabelName"
-        @keyup.enter="createLabel"
-        placeholder="Neues Fach / Label (z. B. Mathe)"
-        class="flex-1 min-w-[180px] bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500 min-h-[42px]"
-      />
-      <div class="flex items-center gap-1.5 flex-wrap">
+    <!-- Customizable Time Presets Form -->
+    <div v-if="showDurationSettings && !showArchive" class="p-4 rounded-2xl bg-gray-900 border border-sky-500/35 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xs font-extrabold text-white">⏱️ Zeit-Optionen anpassen</h2>
+          <p class="text-[11px] text-gray-400">
+            Lege deine drei Schnellwahl-Zeiten (in Stunden) und den Standardwert für neue Aufgaben fest.
+          </p>
+        </div>
         <button
-          v-for="col in labelPalette"
-          :key="col"
           type="button"
-          @click="newLabelColor = col"
-          class="w-7 h-7 rounded-full border-2 transition"
-          :style="{ backgroundColor: col }"
-          :class="newLabelColor === col ? 'border-white scale-110' : 'border-transparent opacity-70'"
-        ></button>
+          @click="resetDurationSettingsForm"
+          class="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] font-semibold text-gray-300"
+        >
+          Standard (0,5 / 1 / 2,5 h)
+        </button>
       </div>
-      <button @click="createLabel" class="px-4 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold min-h-[42px]">
-        Anlegen
-      </button>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div
+          v-for="(opt, idx) in editDurationOptions"
+          :key="'preset-' + idx"
+          class="p-2.5 rounded-xl border transition flex items-center justify-between gap-2"
+          :class="editDefaultDurationIdx === idx ? 'bg-sky-500/10 border-sky-500/45' : 'bg-gray-950 border-gray-800'"
+        >
+          <div class="flex items-center gap-1.5">
+            <input
+              v-model.number="editDurationOptions[idx]"
+              type="number"
+              min="0.25"
+              max="24"
+              step="0.25"
+              class="w-20 bg-gray-900 border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-sky-400 min-h-[36px]"
+            />
+            <span class="text-xs text-gray-400 font-semibold">Std.</span>
+          </div>
+          <button
+            type="button"
+            @click="editDefaultDurationIdx = idx"
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition min-h-[34px]"
+            :class="editDefaultDurationIdx === idx ? 'bg-sky-500 text-white' : 'bg-gray-800 text-gray-400 hover:text-white'"
+          >
+            {{ editDefaultDurationIdx === idx ? '★ Standard' : 'Als Standard' }}
+          </button>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" @click="showDurationSettings = false" class="px-3 py-2 rounded-xl bg-gray-800 text-xs text-gray-300 min-h-[38px]">
+          Abbrechen
+        </button>
+        <button
+          type="button"
+          @click="saveDurationSettings"
+          :disabled="savingDurationSettings"
+          class="px-4 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold min-h-[38px] disabled:opacity-50"
+        >
+          {{ savingDurationSettings ? 'Speichere…' : 'Speichern' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Category / Label Management Panel -->
+    <div v-if="showNewLabel && !showArchive" class="p-4 rounded-2xl bg-gray-900 border border-sky-500/35 space-y-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xs font-extrabold text-white">🏷️ Kategorien verwalten</h2>
+          <p class="text-[11px] text-gray-400">
+            Neue Kategorien anlegen, bestehende umbenennen/umfärben oder löschen (Karten bleiben erhalten).
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="showNewLabel = false; editingLabelId = null"
+          class="px-2.5 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-300"
+        >
+          Fertig
+        </button>
+      </div>
+
+      <!-- Create New Category -->
+      <div class="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-gray-950/80 border border-gray-800">
+        <input
+          v-model="newLabelName"
+          @keyup.enter="createLabel"
+          placeholder="Neue Kategorie (z. B. Mathe, Haushalt…)"
+          class="flex-1 min-w-[180px] bg-gray-900 border border-gray-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500 min-h-[40px]"
+        />
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button
+            v-for="col in labelPalette"
+            :key="'new-col-' + col"
+            type="button"
+            @click="newLabelColor = col"
+            class="w-6 h-6 rounded-full border-2 transition"
+            :style="{ backgroundColor: col }"
+            :class="newLabelColor === col ? 'border-white scale-110' : 'border-transparent opacity-70'"
+          ></button>
+        </div>
+        <button
+          type="button"
+          @click="createLabel"
+          :disabled="!newLabelName.trim()"
+          class="px-4 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold min-h-[40px] disabled:opacity-40"
+        >
+          + Anlegen
+        </button>
+      </div>
+
+      <!-- Existing Categories List (Edit & Delete) -->
+      <div v-if="labels.length" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div
+          v-for="lbl in labels"
+          :key="'mgr-' + lbl.id"
+          class="p-2.5 rounded-xl bg-gray-950 border border-gray-800 space-y-2"
+        >
+          <template v-if="editingLabelId === lbl.id">
+            <input
+              v-model="editLabelName"
+              @keyup.enter="saveEditLabel(lbl.id)"
+              @keyup.esc="cancelEditLabel"
+              class="w-full bg-gray-900 border border-sky-500/60 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none min-h-[36px]"
+            />
+            <div class="flex items-center gap-1 flex-wrap">
+              <button
+                v-for="col in labelPalette"
+                :key="'edit-col-' + lbl.id + '-' + col"
+                type="button"
+                @click="editLabelColor = col"
+                class="w-5 h-5 rounded-full border-2 transition"
+                :style="{ backgroundColor: col }"
+                :class="editLabelColor === col ? 'border-white scale-110' : 'border-transparent opacity-70'"
+              ></button>
+            </div>
+            <div class="flex justify-end gap-1.5">
+              <button type="button" @click="cancelEditLabel" class="px-2.5 py-1 rounded-lg bg-gray-800 text-[11px] text-gray-300">
+                Abbrechen
+              </button>
+              <button
+                type="button"
+                @click="saveEditLabel(lbl.id)"
+                :disabled="!editLabelName.trim()"
+                class="px-2.5 py-1 rounded-lg bg-sky-500 text-white text-[11px] font-bold disabled:opacity-40"
+              >
+                Speichern
+              </button>
+            </div>
+          </template>
+
+          <div v-else class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-3 h-3 rounded-full shrink-0" :style="{ backgroundColor: lbl.color }"></span>
+              <span class="text-xs font-semibold text-gray-100 truncate">{{ lbl.name }}</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                @click="startEditLabel(lbl)"
+                class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-gray-800 text-xs text-gray-400 hover:text-white flex items-center justify-center"
+                title="Kategorie bearbeiten"
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                @click="deleteLabel(lbl)"
+                class="w-8 h-8 rounded-lg bg-gray-900 hover:bg-rose-500/20 text-xs text-gray-400 hover:text-rose-400 flex items-center justify-center"
+                title="Kategorie löschen"
+              >
+                🗑️
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p v-else class="text-xs text-gray-500 text-center py-2">
+        Keine Kategorien vorhanden. Oben kannst du jederzeit neue anlegen.
+      </p>
     </div>
 
     <!-- Voice & Text Todo Assistant -->
@@ -643,11 +995,21 @@ onMounted(fetchBoard)
               </span>
               <input v-model="act.title" class="flex-1 min-w-0 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-white" />
             </div>
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
               <select v-if="act.action !== 'delete'" v-model="act.status" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-200 min-h-[34px]">
                 <option value="todo">📋 Todo</option>
                 <option value="in_progress">⚡ Progress</option>
                 <option value="done">✅ Done</option>
+              </select>
+              <select v-if="act.action !== 'delete'" v-model.number="act.duration_hours" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-sky-200 font-mono min-h-[34px]">
+                <option v-if="act.action !== 'create'" :value="null">Zeit unverändert</option>
+                <option v-for="opt in durationOptions" :key="'act-dur-' + opt" :value="opt">⏱️ {{ formatDuration(opt) }}</option>
+                <option
+                  v-if="act.duration_hours != null && !durationOptions.some((o) => Math.abs(o - Number(act.duration_hours)) < 0.001)"
+                  :value="act.duration_hours"
+                >
+                  ⏱️ {{ formatDuration(act.duration_hours) }}
+                </option>
               </select>
               <select v-if="act.action !== 'delete' && labels.length" v-model="act.label_id" class="bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-xs text-gray-200 min-h-[34px] max-w-[120px]">
                 <option :value="null">Ohne Label</option>
@@ -745,6 +1107,29 @@ onMounted(fetchBoard)
                 class="w-full bg-gray-950 border border-sky-500/60 rounded-xl px-3 py-2 text-xs text-white focus:outline-none min-h-[42px]"
               />
               <textarea v-model="editDesc" rows="2" placeholder="Optionale Notiz…" class="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-300 focus:outline-none"></textarea>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  v-for="opt in durationOptions"
+                  :key="'arch-edit-dur-' + opt"
+                  type="button"
+                  @click="editDuration = opt"
+                  class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition min-h-[32px]"
+                  :class="Math.abs(Number(editDuration) - opt) < 0.001 ? 'bg-sky-500 text-white border-sky-400' : 'bg-gray-950 border-gray-800 text-gray-300 hover:border-gray-600'"
+                >
+                  {{ formatDuration(opt) }}
+                </button>
+                <div class="flex items-center gap-1 ml-auto">
+                  <input
+                    v-model.number="editDuration"
+                    type="number"
+                    min="0.25"
+                    max="24"
+                    step="0.25"
+                    class="w-16 bg-gray-950 border border-gray-800 rounded-lg px-2 py-1 text-[11px] font-mono text-white text-right focus:outline-none focus:border-sky-500 min-h-[32px]"
+                  />
+                  <span class="text-[11px] text-gray-400">h</span>
+                </div>
+              </div>
               <div class="flex justify-end gap-2">
                 <button type="button" @click.stop="editingCardId = null" class="px-3 py-2 rounded-xl bg-gray-800 text-xs text-gray-300">Abbrechen</button>
                 <button type="button" @click.stop="saveEditCard(card.id)" class="px-3.5 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold">Speichern</button>
@@ -759,7 +1144,15 @@ onMounted(fetchBoard)
                   :style="{ backgroundColor: card.label_color }"
                 >{{ card.label_name }}</span>
                 <span v-else class="text-[11px] text-gray-500">Allgemein</span>
-                <span class="text-[10px] font-mono text-emerald-400">✓ {{ card.done_date || 'Archiv' }}</span>
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold"
+                    :class="durationBadgeClass(card.duration_hours)"
+                  >
+                    ⏱️ {{ formatDuration(card.duration_hours) }}
+                  </span>
+                  <span class="text-[10px] font-mono text-emerald-400">✓ {{ card.done_date || 'Archiv' }}</span>
+                </div>
               </div>
               <p class="text-sm font-semibold text-gray-200 leading-snug">{{ card.title }}</p>
               <p v-if="card.description" class="text-xs text-gray-400 whitespace-pre-line">{{ card.description }}</p>
@@ -826,9 +1219,14 @@ onMounted(fetchBoard)
                 <span class="text-[10px] text-gray-400">{{ col.subtitle }}</span>
               </div>
             </div>
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold" :class="col.badge">
-              {{ cardsForCol(col.key).length }}
-            </span>
+            <div class="flex items-center gap-1.5">
+              <span v-if="cardsForCol(col.key).length > 0" class="px-2 py-0.5 rounded-full text-[11px] font-mono bg-gray-950/80 border border-gray-800 text-gray-300">
+                ⏱️ {{ formatDuration(totalHoursForCol(col.key)) }}
+              </span>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold" :class="col.badge">
+                {{ cardsForCol(col.key).length }}
+              </span>
+            </div>
           </div>
 
           <!-- Cards List -->
@@ -877,6 +1275,32 @@ onMounted(fetchBoard)
                     placeholder="Optionale Notiz…"
                     class="w-full bg-gray-900 border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-300 focus:outline-none"
                   ></textarea>
+                  <div class="space-y-1.5">
+                    <span class="text-[10px] font-semibold uppercase tracking-wider text-gray-400">⏱️ Zeitaufwand</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button
+                        v-for="opt in durationOptions"
+                        :key="'edit-dur-' + opt"
+                        type="button"
+                        @click="editDuration = opt"
+                        class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition min-h-[34px]"
+                        :class="Math.abs(Number(editDuration) - opt) < 0.001 ? 'bg-sky-500 text-white border-sky-400' : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-600'"
+                      >
+                        {{ formatDuration(opt) }}
+                      </button>
+                      <div class="flex items-center gap-1 ml-auto">
+                        <input
+                          v-model.number="editDuration"
+                          type="number"
+                          min="0.25"
+                          max="24"
+                          step="0.25"
+                          class="w-16 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-[11px] font-mono text-white text-right focus:outline-none focus:border-sky-500 min-h-[34px]"
+                        />
+                        <span class="text-[11px] text-gray-400">h</span>
+                      </div>
+                    </div>
+                  </div>
                   <div class="flex justify-end gap-2">
                     <button type="button" @click.stop="editingCardId = null" class="px-3 py-2 rounded-xl bg-gray-800 text-xs text-gray-300 min-h-[38px]">
                       Abbrechen
@@ -899,9 +1323,59 @@ onMounted(fetchBoard)
                     </span>
                     <span v-else class="text-[11px] text-gray-500">Allgemein</span>
 
-                    <span v-if="card.done_date" class="text-[10px] font-mono text-emerald-400">
-                      ✓ Heute
-                    </span>
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        @click.stop="toggleQuickDuration(card)"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono font-bold transition hover:brightness-125 active:scale-95"
+                        :class="durationBadgeClass(card.duration_hours)"
+                        title="Zeit schnell anpassen"
+                      >
+                        <span>⏱️</span>
+                        <span>{{ formatDuration(card.duration_hours) }}</span>
+                      </button>
+                      <span v-if="card.done_date" class="text-[10px] font-mono text-emerald-400">
+                        ✓ Heute
+                      </span>
+                    </div>
+                  </div>
+
+                  <!-- Inline 1-Click Quick Duration Picker -->
+                  <div
+                    v-if="quickDurationCardId === card.id"
+                    @click.stop
+                    class="p-2 rounded-xl bg-gray-900 border border-sky-500/40 flex flex-wrap items-center gap-1.5"
+                  >
+                    <button
+                      v-for="opt in durationOptions"
+                      :key="'quick-' + card.id + '-' + opt"
+                      type="button"
+                      @click.stop="setCardDuration(card, opt)"
+                      class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition min-h-[32px]"
+                      :class="Math.abs(Number(card.duration_hours) - opt) < 0.001 ? 'bg-sky-500 text-white border-sky-400' : 'bg-gray-950 border-gray-800 text-gray-200 hover:border-sky-500/50'"
+                    >
+                      {{ formatDuration(opt) }}
+                    </button>
+                    <div class="flex items-center gap-1 ml-auto">
+                      <input
+                        v-model="quickCustomDuration"
+                        @keyup.enter="setCardDuration(card, quickCustomDuration)"
+                        @keyup.esc="quickDurationCardId = null"
+                        type="number"
+                        min="0.25"
+                        max="24"
+                        step="0.25"
+                        class="w-16 bg-gray-950 border border-gray-700 rounded-lg px-2 py-1 text-[11px] font-mono text-white text-right focus:outline-none focus:border-sky-400 min-h-[32px]"
+                      />
+                      <button
+                        type="button"
+                        @click.stop="setCardDuration(card, quickCustomDuration)"
+                        class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-[11px] font-bold text-sky-200 min-h-[32px]"
+                        title="Eigene Zeit übernehmen"
+                      >
+                        ✓
+                      </button>
+                    </div>
                   </div>
 
                   <p
@@ -997,9 +1471,33 @@ onMounted(fetchBoard)
               v-model="newCardTitle"
               @keyup.enter="createCard(col.key)"
               @keyup.esc="cancelAddCard"
-              :placeholder="nextStepSourceCard ? 'Was ist der nächste Schritt? (Abbrechen = keine neue Karte)' : 'z. B. 1h Vorlesung aufarbeiten…'"
+              :placeholder="nextStepSourceCard ? 'Was ist der nächste Schritt? (Abbrechen = keine neue Karte)' : 'z. B. Vorlesung aufarbeiten…'"
               class="w-full bg-gray-900 border border-gray-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500 min-h-[42px]"
             />
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] text-gray-400 mr-0.5">⏱️</span>
+              <button
+                v-for="opt in durationOptions"
+                :key="'new-dur-' + opt"
+                type="button"
+                @click="newCardDuration = opt"
+                class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition min-h-[34px]"
+                :class="Math.abs(Number(newCardDuration) - opt) < 0.001 ? 'bg-sky-500 text-white border-sky-400' : 'bg-gray-900 border-gray-800 text-gray-300 hover:border-gray-600'"
+              >
+                {{ formatDuration(opt) }}
+              </button>
+              <div class="flex items-center gap-1 ml-auto">
+                <input
+                  v-model.number="newCardDuration"
+                  type="number"
+                  min="0.25"
+                  max="24"
+                  step="0.25"
+                  class="w-16 bg-gray-900 border border-gray-800 rounded-lg px-2 py-1 text-[11px] font-mono text-white text-right focus:outline-none focus:border-sky-500 min-h-[34px]"
+                />
+                <span class="text-[11px] text-gray-400">h</span>
+              </div>
+            </div>
             <div class="flex justify-end gap-2">
               <button type="button" @click="cancelAddCard" class="px-3 py-2 rounded-xl bg-gray-800 text-xs text-gray-300 min-h-[38px]">
                 Abbrechen

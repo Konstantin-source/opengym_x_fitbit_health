@@ -71,6 +71,7 @@ class KanbanActionDraft(BaseModel):
     description: str = ""
     status: KanbanStatusLiteral = "todo"
     label_id: Optional[int] = None
+    duration_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     reason: str = Field(default="", description="Kurze verständliche Zusammenfassung der Aktion auf Deutsch")
 
 
@@ -119,8 +120,8 @@ REGELN:
 - Transkribiere bei Audio die Eingabe sauber als `transcript`.
 - Prüfe immer zuerst die Liste der bestehenden Karten (`cards`), ob bereits eine passende Karte existiert:
   - `move`: Wenn eine bestehende Karte erledigt wurde ("habe X erledigt / abgehakt / fertig"), setze `card_id` auf deren exakte ID, `status: "done"` und übernehme `title` & `label_id`! Wenn der Nutzer an etwas arbeitet ("bin an X dran / arbeite an X / in progress"), setze `status: "in_progress"`. Wenn etwas wieder offen ist, `status: "todo"`.
-  - `create`: Wenn eine neue Aufgabe genannt wird ("ich muss noch...", "auf die Liste...", "Todo: ..."), erstelle eine neue Karte mit prägnantem `title` (max. 8 Wörter), optional kurzer `description`, passender `label_id` aus `labels` (falls thematisch passend) und `status` (Standard `'todo'`, oder `'in_progress'`/`'done'`, falls direkt so gesagt).
-  - `update`: Wenn Titel, Beschreibung oder Label einer bestehenden Karte angepasst werden sollen (`card_id` setzen).
+  - `create`: Wenn eine neue Aufgabe genannt wird ("ich muss noch...", "auf die Liste...", "Todo: ..."), erstelle eine neue Karte mit prägnantem `title` (max. 8 Wörter), optional kurzer `description`, passender `label_id` aus `labels` (falls thematisch passend), `duration_hours` (in Stunden, z. B. `0.5` bei "halbe Stunde / 30 Min", `1.0` als Standard, `2.5` bei "zweieinhalb Stunden", oder `null` falls keine Zeit genannt wurde) und `status` (Standard `'todo'`, oder `'in_progress'`/`'done'`, falls direkt so gesagt).
+  - `update`: Wenn Titel, Beschreibung, Zeit (`duration_hours`) oder Label einer bestehenden Karte angepasst werden sollen (`card_id` setzen).
   - `delete`: Nur wenn der Nutzer ausdrücklich sagt, dass ein Todo gelöscht / entfernt werden soll (`card_id` setzen).
 - Mehrere Todos oder Statusänderungen in einer einzigen Sprachnotiz sind ausdrücklich erlaubt -> erstelle für jede Aufgabe eine eigene Aktion in `actions`.
 - Erfinde keine Aufgaben, die nicht gesagt wurden.
@@ -570,11 +571,30 @@ def _find_matching_card(lower: str, cards: list[dict]) -> Optional[dict]:
     return best
 
 
+def _extract_kanban_duration_hours(lower: str) -> Optional[float]:
+    if any(k in lower for k in ("halbe stunde", "halben stunde", "30 min", "30min")):
+        return 0.5
+    if any(k in lower for k in ("zweieinhalb", "zwei einhalb", "2,5 stund", "2.5 stund", "2,5h", "2.5h")):
+        return 2.5
+    if any(k in lower for k in ("anderthalb", "eineinhalb", "1,5 stund", "1.5 stund", "1,5h", "1.5h")):
+        return 1.5
+    m_hrs = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:h|std|stunde|stunden)\b", lower)
+    if m_hrs:
+        val = float(m_hrs.group(1).replace(",", "."))
+        return max(0.25, min(24.0, round(val, 2)))
+    m_min = re.search(r"(\d+)\s*(?:min|minute|minuten)\b", lower)
+    if m_min:
+        val = float(m_min.group(1)) / 60.0
+        return max(0.25, min(24.0, round(val, 2)))
+    return None
+
+
 def _fallback_kanban_command(text: str, cards: list[dict], labels: list[dict]) -> KanbanCommandResult:
     clean = (text or "").strip()
     lower = clean.lower()
     matched = _find_matching_card(lower, cards)
     default_label_id = labels[0]["id"] if labels else None
+    parsed_duration = _extract_kanban_duration_hours(lower)
 
     if matched and any(k in lower for k in ("lösch", "entfern")):
         return KanbanCommandResult(
@@ -642,6 +662,7 @@ def _fallback_kanban_command(text: str, cards: list[dict], labels: list[dict]) -
                 title=title,
                 status="todo",
                 label_id=default_label_id,
+                duration_hours=parsed_duration,
                 reason="Neues Todo anlegen",
             )
         ],
@@ -669,6 +690,7 @@ def parse_kanban_command(
             "status": c["status"],
             "label_id": c.get("label_id"),
             "label_name": c.get("label_name"),
+            "duration_hours": c.get("duration_hours", 1.0),
         }
         for c in cards[:60]
     ]

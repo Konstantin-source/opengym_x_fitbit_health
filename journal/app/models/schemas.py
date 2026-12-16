@@ -166,10 +166,19 @@ class KanbanCardEntity(SQLModel, table=True):
     description: str = ""
     status: str = SField(default="todo", index=True)  # 'todo' | 'in_progress' | 'done'
     label_id: Optional[int] = SField(default=None, index=True)
+    duration_hours: float = 1.0
     position: int = 0
     done_date: Optional[str] = SField(default=None, index=True)  # YYYY-MM-DD
     cloned_from_id: Optional[int] = None
     created_at: datetime = SField(default_factory=utc_now)
+    updated_at: datetime = SField(default_factory=utc_now)
+
+
+class KanbanSettingsEntity(SQLModel, table=True):
+    id: int = SField(default=1, primary_key=True)
+    default_duration_hours: float = 1.0
+    duration_options_json: str = "[0.5, 1.0, 2.5]"
+    labels_initialized: bool = False
     updated_at: datetime = SField(default_factory=utc_now)
 
 
