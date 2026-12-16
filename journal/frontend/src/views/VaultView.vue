@@ -40,7 +40,7 @@ const settings = ref({
 })
 
 // Toolbar & View state
-const viewMode = ref('bubbles') // 'bubbles' | 'list'
+const showFullscreenBubbles = ref(false)
 const statusFilter = ref('active_easing') // 'active_easing' | 'all'
 
 // Quick Private Input & Speech Recognition
@@ -1297,25 +1297,15 @@ onUnmounted(() => {
       <!-- Toolbar -->
       <div class="flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2">
-          <!-- View Switch -->
-          <div class="inline-flex rounded-xl bg-gray-900 p-1 border border-gray-800 text-xs">
-            <button
-              type="button"
-              @click="viewMode = 'bubbles'"
-              class="px-3 py-1.5 rounded-lg font-semibold transition"
-              :class="viewMode === 'bubbles' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400 hover:text-white'"
-            >
-              🫧 Blasen
-            </button>
-            <button
-              type="button"
-              @click="viewMode = 'list'"
-              class="px-3 py-1.5 rounded-lg font-semibold transition"
-              :class="viewMode === 'list' ? 'bg-cyan-500/20 text-cyan-300' : 'text-gray-400 hover:text-white'"
-            >
-              📋 Liste
-            </button>
-          </div>
+          <!-- Fullscreen Bubble Map Button -->
+          <button
+            type="button"
+            @click="showFullscreenBubbles = true"
+            class="px-3.5 py-2 rounded-2xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-extrabold transition min-h-[40px] flex items-center gap-1.5"
+          >
+            <span>🫧</span>
+            <span>Blasen-Karte öffnen</span>
+          </button>
 
           <!-- Status Filter -->
           <div class="inline-flex rounded-xl bg-gray-900 p-1 border border-gray-800 text-xs">
@@ -1347,15 +1337,21 @@ onUnmounted(() => {
         </button>
       </div>
 
-      <!-- Main Content: Bubble Map OR List -->
-      <ProblemBubbleMap
-        v-if="viewMode === 'bubbles'"
-        :themes="filteredThemes"
-        :selected-id="selectedTheme?.id ?? null"
-        @select-theme="openThemeDetail"
-      />
+      <!-- Fullscreen Interactive Bubble Map -->
+      <Teleport to="body">
+        <ProblemBubbleMap
+          v-if="showFullscreenBubbles"
+          fullscreen
+          :disable-esc="Boolean(selectedTheme)"
+          :themes="filteredThemes"
+          :selected-id="selectedTheme?.id ?? null"
+          @close="showFullscreenBubbles = false"
+          @select-theme="openThemeDetail"
+        />
+      </Teleport>
 
-      <div v-else class="space-y-3">
+      <!-- Main Content: Scrollable Theme List -->
+      <div class="space-y-3">
         <div
           v-if="!filteredThemes.length"
           class="bg-gray-900/50 border border-dashed border-gray-800 rounded-3xl p-8 text-center space-y-2"

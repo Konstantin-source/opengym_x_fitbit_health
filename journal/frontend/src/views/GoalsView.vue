@@ -228,6 +228,34 @@ async function restoreGoal(goalId) {
 }
 
 const focusMode = ref('points')
+const includeOpenGymInFocus = ref(true)
+
+const hasOpenGymInFocus = computed(() =>
+  (progressData.value.focus_30d || []).some((item) => item.opengym_balanced || (item.opengym_auto_days_30d || 0) > 0)
+)
+
+const displayedFocus30d = computed(() => {
+  const items = progressData.value.focus_30d || []
+  if (includeOpenGymInFocus.value || !hasOpenGymInFocus.value) return items
+  const manualOnly = items
+    .map((item) => ({
+      ...item,
+      _pts: item.manual_points_30d ?? (item.opengym_balanced ? 0 : item.points_30d),
+      _days: item.manual_days_30d ?? (item.opengym_balanced ? 0 : item.active_days_30d),
+    }))
+    .filter((item) => item._pts > 0 || item._days > 0)
+  const totalPts = manualOnly.reduce((acc, i) => acc + i._pts, 0)
+  const totalDays = manualOnly.reduce((acc, i) => acc + i._days, 0)
+  return manualOnly
+    .map((item) => ({
+      ...item,
+      active_days_30d: item._days,
+      share_pct: totalPts > 0 ? Math.round((item._pts / totalPts) * 1000) / 10 : 0,
+      days_share_pct: totalDays > 0 ? Math.round((item._days / totalDays) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b._pts - a._pts || b._days - a._days)
+})
+
 const depositingKey = ref(null)
 const depositFeedback = ref({})
 
@@ -421,30 +449,45 @@ onMounted(loadGoals)
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="text-sm font-bold text-white">30-Tage-Fokus-Balance</h2>
-            <p class="text-[11px] text-gray-400">Worauf du in den letzten 30 Tagen eingezahlt hast</p>
+            <p class="text-[11px] text-gray-400">
+              Worauf du in den letzten 30 Tagen eingezahlt hast
+              <span v-if="hasOpenGymInFocus && includeOpenGymInFocus" class="text-gray-500">· openGym ausbalanciert</span>
+            </p>
           </div>
-          <div class="inline-flex rounded-xl bg-gray-950 border border-gray-800 p-1 text-[11px] font-semibold">
+          <div class="flex flex-wrap items-center gap-2">
             <button
-              @click="focusMode = 'points'"
-              :class="focusMode === 'points' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
-              class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
+              v-if="hasOpenGymInFocus"
+              type="button"
+              @click="includeOpenGymInFocus = !includeOpenGymInFocus"
+              class="px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition min-h-[34px]"
+              :class="includeOpenGymInFocus ? 'bg-pink-500/15 border-pink-500/35 text-pink-200' : 'bg-gray-950 border-gray-800 text-gray-400 hover:text-gray-200'"
+              title="Automatische openGym-Workouts in der Balance ein- oder ausblenden"
             >
-              Fokus (S/M/L)
+              🏋️ {{ includeOpenGymInFocus ? 'openGym an' : 'ohne openGym' }}
             </button>
-            <button
-              @click="focusMode = 'days'"
-              :class="focusMode === 'days' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
-              class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
-            >
-              Aktive Tage
-            </button>
+            <div class="inline-flex rounded-xl bg-gray-950 border border-gray-800 p-1 text-[11px] font-semibold">
+              <button
+                @click="focusMode = 'points'"
+                :class="focusMode === 'points' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
+                class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
+              >
+                Fokus (S/M/L)
+              </button>
+              <button
+                @click="focusMode = 'days'"
+                :class="focusMode === 'days' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'"
+                class="px-2.5 py-1.5 rounded-lg transition min-h-[32px]"
+              >
+                Aktive Tage
+              </button>
+            </div>
           </div>
         </div>
 
-        <div v-if="progressData.focus_30d?.length" class="space-y-2.5">
+        <div v-if="displayedFocus30d.length" class="space-y-2.5">
           <div class="h-3.5 w-full rounded-full bg-gray-950 overflow-hidden flex gap-0.5 p-0.5 border border-gray-800/80">
             <div
-              v-for="item in progressData.focus_30d"
+              v-for="item in displayedFocus30d"
               :key="item.goal_id"
               class="h-full rounded-full transition-all duration-300"
               :style="{
@@ -456,7 +499,7 @@ onMounted(loadGoals)
           </div>
           <div class="flex flex-wrap gap-2">
             <span
-              v-for="item in progressData.focus_30d"
+              v-for="item in displayedFocus30d"
               :key="item.goal_id"
               class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-gray-950/90 border border-gray-800 text-[11px] text-gray-300"
             >

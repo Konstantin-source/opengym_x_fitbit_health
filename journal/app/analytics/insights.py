@@ -191,29 +191,38 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
             og_workouts = opengym.get_workouts_in_range("2000-01-01", "2099-12-31")
         except Exception:
             og_workouts = []
+        og_by_date: dict[str, list[dict[str, Any]]] = {}
         for w in og_workouts:
             w_date = str(w.get("date") or "").strip()
             if not w_date or w_date in existing_sport_dates:
                 continue
+            og_by_date.setdefault(w_date, []).append(w)
+
+        for w_date, day_ws in og_by_date.items():
             try:
                 parsed_dt = date.fromisoformat(w_date)
             except ValueError:
                 continue
             wk = get_iso_week_key(w_date)
-            dur_min = float(w.get("duration_min") or 60.0)
-            hrs = round(max(0.5, dur_min / 60.0), 2)
-            val = hrs if sport_goal.kind == "hours" else 1.0
-            note = f"🏋️ {w.get('name') or 'Training'} ({int(round(dur_min))} min)"
+            total_dur_min = sum(float(w.get("duration_min") or 60.0) for w in day_ws)
+            hrs = round(max(0.5, total_dur_min / 60.0), 2)
+            val = hrs if sport_goal.kind == "hours" else float(len(day_ws))
+            first_name = day_ws[0].get("name") or "Training"
+            if len(day_ws) > 1:
+                note = f"🏋️ {first_name} +{len(day_ws) - 1} ({int(round(total_dur_min))} min)"
+            else:
+                note = f"🏋️ {first_name} ({int(round(total_dur_min))} min)"
             synth_log = SimpleNamespace(
                 id=0,
                 goal_id=sport_goal.goal_id,
                 entry_date=w_date,
                 hours=hrs,
-                count=1,
+                count=len(day_ws),
                 note=note,
+                is_opengym_auto=True,
             )
             week_totals[(sport_goal.goal_id, wk)] = week_totals.get((sport_goal.goal_id, wk), 0.0) + val
-            tier, pts = _log_to_tier_and_points(hrs, 1, note)
+            tier, pts = _log_to_tier_and_points(hrs, len(day_ws), note)
             day_points[(sport_goal.goal_id, w_date)] = day_points.get((sport_goal.goal_id, w_date), 0) + pts
             goal_logs.setdefault(sport_goal.goal_id, []).append((synth_log, tier, pts, parsed_dt))
             if wk == target_week:
@@ -258,13 +267,17 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
         deposits_30d = 0
         deposits_7d = 0
         points_30d = 0
+        manual_points_30d = 0
         points_total = 0
         hours_30d = 0.0
         hours_total = 0.0
         active_days_30d_set: set[str] = set()
+        manual_days_30d_set: set[str] = set()
+        opengym_auto_days_30d_set: set[str] = set()
         last_dt: Optional[date] = None
 
         for log, _tier, pts, parsed_dt in g_entries:
+            is_og_auto = bool(getattr(log, "is_opengym_auto", False))
             points_total += pts
             hrs = float(log.hours or 0.0)
             hours_total += hrs
@@ -276,6 +289,11 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
                     points_30d += pts
                     hours_30d += hrs
                     active_days_30d_set.add(log.entry_date)
+                    if is_og_auto:
+                        opengym_auto_days_30d_set.add(log.entry_date)
+                    else:
+                        manual_points_30d += pts
+                        manual_days_30d_set.add(log.entry_date)
                 if cutoff_7d <= parsed_dt <= today:
                     deposits_7d += 1
 
@@ -340,6 +358,9 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
             "deposits_30d": deposits_30d,
             "deposits_7d": deposits_7d,
             "points_30d": points_30d,
+            "manual_points_30d": manual_points_30d,
+            "opengym_auto_days_30d": len(opengym_auto_days_30d_set),
+            "manual_days_30d": len(manual_days_30d_set),
             "points_total": points_total,
             "active_days_30d": len(active_days_30d_set),
             "hours_30d": round(hours_30d, 1),
@@ -352,8 +373,35 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
             "recent_notes": recent_notes,
         })
 
-    total_points_30d = sum(p["points_30d"] for p in progress_list)
-    total_days_30d = sum(p["active_days_30d"] for p in progress_list)
+    # Balance auto-synced openGym workouts in the 30-day focus bar so passive workout
+    # syncs do not drown out manually journaled goals (e.g. Uni, Projekte, Soziales).
+    total_non_og_manual_pts = sum(
+        p["manual_points_30d"] for p in progress_list if p["opengym_auto_days_30d"] == 0
+    )
+    total_non_og_days = sum(
+        p["active_days_30d"] for p in progress_list if p["opengym_auto_days_30d"] == 0
+    )
+
+    balanced_entries: list[tuple[dict[str, Any], float, float, bool]] = []
+    for p in progress_list:
+        if p["points_30d"] <= 0 and p["active_days_30d"] <= 0:
+            continue
+        og_days = p["opengym_auto_days_30d"]
+        if og_days > 0:
+            auto_pts = og_days * 0.65
+            auto_days = og_days * 0.65
+            if total_non_og_manual_pts > 0:
+                auto_pts = min(auto_pts, total_non_og_manual_pts * 0.75)
+            if total_non_og_days > 0:
+                auto_days = min(auto_days, total_non_og_days * 0.75)
+            eff_pts = round(p["manual_points_30d"] + auto_pts, 2)
+            eff_days = round(p["manual_days_30d"] + auto_days, 2)
+            balanced_entries.append((p, eff_pts, eff_days, True))
+        else:
+            balanced_entries.append((p, float(p["points_30d"]), float(p["active_days_30d"]), False))
+
+    total_eff_points_30d = sum(ep for _p, ep, _ed, _b in balanced_entries)
+    total_eff_days_30d = sum(ed for _p, _ep, ed, _b in balanced_entries)
     focus_30d = [
         {
             "goal_id": p["goal_id"],
@@ -361,13 +409,18 @@ def compute_goal_progress(session: Session, iso_week: Optional[str] = None) -> d
             "emoji": p["emoji"],
             "color": p["color"],
             "points_30d": p["points_30d"],
+            "manual_points_30d": p["manual_points_30d"],
+            "opengym_auto_days_30d": p["opengym_auto_days_30d"],
+            "manual_days_30d": p["manual_days_30d"],
+            "opengym_balanced": is_bal,
             "active_days_30d": p["active_days_30d"],
             "hours_30d": p["hours_30d"],
-            "share_pct": round((p["points_30d"] / total_points_30d) * 100.0, 1) if total_points_30d > 0 else 0.0,
-            "days_share_pct": round((p["active_days_30d"] / total_days_30d) * 100.0, 1) if total_days_30d > 0 else 0.0,
+            "share_pct": round((eff_pts / total_eff_points_30d) * 100.0, 1) if total_eff_points_30d > 0 else 0.0,
+            "days_share_pct": round((eff_days / total_eff_days_30d) * 100.0, 1) if total_eff_days_30d > 0 else 0.0,
         }
-        for p in sorted(progress_list, key=lambda x: (x["points_30d"], x["active_days_30d"]), reverse=True)
-        if p["points_30d"] > 0 or p["active_days_30d"] > 0
+        for p, eff_pts, eff_days, is_bal in sorted(
+            balanced_entries, key=lambda x: (x[1], x[2]), reverse=True
+        )
     ]
 
     quiet_goals = [

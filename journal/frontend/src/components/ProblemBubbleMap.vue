@@ -4,9 +4,11 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 const props = defineProps({
   themes: { type: Array, default: () => [] },
   selectedId: { type: Number, default: null },
+  fullscreen: { type: Boolean, default: false },
+  disableEsc: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select-theme'])
+const emit = defineEmits(['select-theme', 'close'])
 
 const svgRef = ref(null)
 const filterCategory = ref('')
@@ -408,26 +410,46 @@ function zoomStep(delta) {
   zoom.value = Math.min(2.4, Math.max(0.45, Number((zoom.value + delta).toFixed(2))))
 }
 
+let prevBodyOverflow = ''
+
+function onKeyDown(e) {
+  if (props.fullscreen && !props.disableEsc && e.key === 'Escape') {
+    emit('close')
+  }
+}
+
 onMounted(() => {
+  if (props.fullscreen && typeof document !== 'undefined') {
+    prevBodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  }
   initSimulation()
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
   window.addEventListener('pointercancel', onPointerUp)
+  window.addEventListener('keydown', onKeyDown)
 })
 
 onUnmounted(() => {
   if (animFrame) cancelAnimationFrame(animFrame)
+  if (props.fullscreen && typeof document !== 'undefined') {
+    document.body.style.overflow = prevBodyOverflow
+  }
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
+  window.removeEventListener('keydown', onKeyDown)
 })
 </script>
 
 <template>
-  <div class="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden shadow-2xl">
+  <div
+    class="bg-gray-900 overflow-hidden"
+    :class="fullscreen ? 'fixed inset-0 z-[60] flex flex-col w-screen h-[100dvh]' : 'border border-gray-800 rounded-3xl shadow-2xl'"
+  >
     <!-- Controls Bar: Category Filter Pills -->
-    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-800 bg-gray-950/70 text-xs">
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap w-full pb-0.5 sm:pb-0">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-800 bg-gray-950/90 backdrop-blur-md text-xs shrink-0">
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap flex-1 min-w-0 pb-0.5 sm:pb-0">
         <button
           type="button"
           @click="filterCategory = ''"
@@ -448,14 +470,29 @@ onUnmounted(() => {
           <span class="text-[10px] opacity-70 font-mono">{{ cat.count }}</span>
         </button>
       </div>
+
+      <button
+        v-if="fullscreen"
+        type="button"
+        @click="emit('close')"
+        title="Vollbild schließen (ESC)"
+        class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-100 font-bold transition min-h-[34px] flex items-center gap-1 shrink-0"
+      >
+        <span>✕</span>
+        <span>Schließen</span>
+      </button>
     </div>
 
     <!-- Interactive SVG Canvas -->
-    <div class="relative bg-[radial-gradient(circle_at_center,_rgba(99,102,241,0.08)_0%,_rgba(3,7,18,0.98)_72%)] select-none touch-none">
+    <div
+      class="relative bg-[radial-gradient(circle_at_center,_rgba(99,102,241,0.08)_0%,_rgba(3,7,18,0.98)_72%)] select-none touch-none"
+      :class="fullscreen ? 'flex-1 min-h-0' : ''"
+    >
       <svg
         ref="svgRef"
         :viewBox="`${-viewBoxWidth / 2} ${-viewBoxHeight / 2} ${viewBoxWidth} ${viewBoxHeight}`"
-        class="w-full h-[390px] sm:h-[540px] cursor-grab active:cursor-grabbing block"
+        class="w-full cursor-grab active:cursor-grabbing block"
+        :class="fullscreen ? 'h-full' : 'h-[390px] sm:h-[540px]'"
         @pointerdown="onBgPointerDown"
         @wheel="onWheel"
       >

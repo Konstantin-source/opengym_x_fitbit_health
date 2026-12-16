@@ -205,7 +205,7 @@ onUnmounted(() => {
   <Teleport to="body">
     <div
       v-if="open"
-      class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-end sheet-fade"
+      class="fixed inset-0 bg-black/75 backdrop-blur-sm z-[70] flex items-end sheet-fade"
       :class="desktopDrawer ? 'md:items-stretch md:justify-end' : 'md:items-center md:justify-center md:p-4'"
       @click.self="emit('close')"
     >

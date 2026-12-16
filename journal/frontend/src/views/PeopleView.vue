@@ -4,7 +4,7 @@ import SocialNetworkGraph from '../components/SocialNetworkGraph.vue'
 
 const people = ref([])
 const networkLinks = ref([])
-const viewMode = ref('network') // 'network' | 'list'
+const showFullscreenNetwork = ref(false)
 const selectedPerson = ref(null)
 const timeline = ref(null)
 const showAddSheet = ref(false)
@@ -182,25 +182,15 @@ onMounted(loadPeople)
         <p class="text-xs text-gray-400">Dein soziales Netzwerk, gemeinsame Momente & Reconnect-Radar</p>
       </div>
 
-      <div class="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
-        <div class="inline-flex rounded-xl bg-gray-900 p-1 border border-gray-800 text-xs">
-          <button
-            type="button"
-            @click="viewMode = 'network'"
-            class="px-3 py-2 rounded-lg font-semibold transition"
-            :class="viewMode === 'network' ? 'bg-pink-500/20 text-pink-300' : 'text-gray-400 hover:text-white'"
-          >
-            🕸️ Netzwerk
-          </button>
-          <button
-            type="button"
-            @click="viewMode = 'list'"
-            class="px-3 py-2 rounded-lg font-semibold transition"
-            :class="viewMode === 'list' ? 'bg-pink-500/20 text-pink-300' : 'text-gray-400 hover:text-white'"
-          >
-            📋 Liste
-          </button>
-        </div>
+      <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
+        <button
+          type="button"
+          @click="showFullscreenNetwork = true"
+          class="px-4 py-2.5 rounded-2xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-400/45 text-pink-200 text-xs font-extrabold min-h-[44px] flex items-center gap-1.5 transition"
+        >
+          <span>🕸️</span>
+          <span>Netzwerk öffnen</span>
+        </button>
 
         <button @click="showAddSheet = true" class="px-4 py-2.5 rounded-2xl bg-pink-500 text-white text-xs font-bold min-h-[44px] shrink-0">
           + Person
@@ -231,16 +221,21 @@ onMounted(loadPeople)
       </div>
     </div>
 
-    <!-- NETWORK GRAPH VIEW -->
-    <SocialNetworkGraph
-      v-if="viewMode === 'network'"
-      :nodes="people"
-      :links="networkLinks"
-      @select-person="openPerson"
-    />
+    <!-- FULLSCREEN NETWORK GRAPH MODAL -->
+    <Teleport to="body">
+      <SocialNetworkGraph
+        v-if="showFullscreenNetwork"
+        fullscreen
+        :disable-esc="Boolean(selectedPerson)"
+        :nodes="people"
+        :links="networkLinks"
+        @close="showFullscreenNetwork = false"
+        @select-person="openPerson"
+      />
+    </Teleport>
 
-    <!-- LIST VIEW (Fallback / Alternative) -->
-    <div v-else class="space-y-6">
+    <!-- LIST VIEW (Always cleanly scrollable) -->
+    <div class="space-y-6">
       <div v-if="!people.length" class="bg-gray-900/50 border border-dashed border-gray-800 rounded-3xl p-8 text-center space-y-2">
         <div class="text-3xl">👥</div>
         <p class="text-sm font-bold text-white">Noch keine Personen angelegt</p>
@@ -277,7 +272,8 @@ onMounted(loadPeople)
     </div>
 
     <!-- Person Detail Sheet -->
-    <div v-if="selectedPerson" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-end md:items-stretch md:justify-end sheet-fade" @click.self="selectedPerson = null">
+    <Teleport to="body">
+      <div v-if="selectedPerson" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-[70] flex items-end md:items-stretch md:justify-end sheet-fade" @click.self="selectedPerson = null">
       <div class="bg-gray-900 border-t md:border-t-0 md:border-l border-white/10 w-full md:max-w-lg rounded-t-3xl md:rounded-none p-5 sm:p-6 pb-sheet-safe max-h-[88vh] md:max-h-full overflow-y-auto overscroll-contain space-y-5 sheet-up">
         <div class="sheet-handle md:hidden"></div>
         <div class="flex items-center justify-between border-b border-gray-800 pb-3">
@@ -417,7 +413,8 @@ onMounted(loadPeople)
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- Add Person Sheet -->
     <div v-if="showAddSheet" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="showAddSheet = false">
