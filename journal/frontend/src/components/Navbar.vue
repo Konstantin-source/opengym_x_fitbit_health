@@ -7,15 +7,105 @@ const usage = ref(null)
 const pulsegymUrl = ref('/')
 const audioStatus = ref({ active_count: 0, error_count: 0, pending_reviews: [] })
 const showOverviewSheet = ref(false)
+const openGroup = ref(null) // 'fokus' | 'leben' | 'ki' | null
 let statusPollTimer = null
 
-const isMoreActive = computed(() => ['/wins', '/goals', '/people', '/chat', '/vault'].includes(route.path))
+const navGroups = [
+  {
+    key: 'fokus',
+    label: 'Fokus',
+    emoji: '🎯',
+    activeClass: 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/35',
+    items: [
+      { to: '/kanban', emoji: '🗂️', title: 'Kanban-Board', desc: 'Aufgaben, Zeiten & Kategorien', accent: 'text-violet-300' },
+      { to: '/goals', emoji: '🎯', title: 'Ziele', desc: 'Wochen-Fortschritt & Fokus-Balance', accent: 'text-indigo-300' },
+      { to: '/vision', emoji: '🌟', title: 'Vision Board', desc: 'Jahres-Vision hochladen & freischalten', accent: 'text-amber-300' },
+    ],
+  },
+  {
+    key: 'leben',
+    label: 'Leben',
+    emoji: '✨',
+    activeClass: 'bg-amber-500/15 text-amber-300 border border-amber-500/35',
+    items: [
+      { to: '/wins', emoji: '📌', title: 'Pinnwand', desc: 'Erfolge, Fotos & interaktives Board', accent: 'text-amber-300' },
+      { to: '/people', emoji: '👥', title: 'Menschen', desc: 'Kontakte, Netzwerk & Reconnect-Radar', accent: 'text-pink-300' },
+      { to: '/review', emoji: '📖', title: 'Rückblick', desc: 'Wochen- & Monats-Reflexion', accent: 'text-cyan-300' },
+    ],
+  },
+  {
+    key: 'ki',
+    label: 'KI & Raum',
+    emoji: '💬',
+    activeClass: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35',
+    items: [
+      { to: '/chat', emoji: '💬', title: 'Journal-Chat', desc: 'Frag dein Tagebuch, Training & Schlaf', accent: 'text-emerald-300' },
+      { to: '/vault', emoji: '🔒', title: 'Gedankenraum', desc: 'Geschützte Reflexion & Blasen-Karte', accent: 'text-cyan-300' },
+    ],
+  },
+]
+
+const launcherSections = [
+  {
+    title: 'Alltag & Verlauf',
+    items: [
+      { to: '/', emoji: '🎙️', title: 'Einsprechen', desc: 'Tageseintrag per Sprache oder Text', activeBg: 'bg-sky-500/15 border-sky-400/40 text-sky-200' },
+      { to: '/calendar', emoji: '📅', title: 'Kalender', desc: 'Alle Tage, Stimmung & Workouts', activeBg: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200' },
+    ],
+  },
+  {
+    title: 'Fokus & Vision',
+    items: [
+      { to: '/kanban', emoji: '🗂️', title: 'Kanban-Board', desc: 'Todos mit Zeiten & Kategorien', activeBg: 'bg-violet-500/15 border-violet-400/40 text-violet-200' },
+      { to: '/goals', emoji: '🎯', title: 'Ziele', desc: 'Wochenziele & 30-Tage-Balance', activeBg: 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200' },
+      { to: '/vision', emoji: '🌟', title: 'Vision Board', desc: 'Jahres-Vision als PDF/Bild & KI-Analyse', activeBg: 'bg-amber-400/15 border-amber-400/40 text-amber-200' },
+    ],
+  },
+  {
+    title: 'Leben & Verbindungen',
+    items: [
+      { to: '/wins', emoji: '📌', title: 'Pinnwand', desc: 'Erfolge, Polaroids & Vollbild-Board', activeBg: 'bg-amber-400/15 border-amber-400/40 text-amber-200' },
+      { to: '/people', emoji: '👥', title: 'Menschen', desc: 'Soziales Netzwerk & Reconnect-Radar', activeBg: 'bg-pink-500/15 border-pink-400/40 text-pink-200' },
+      { to: '/review', emoji: '📖', title: 'Rückblick', desc: 'KI-Wochen- & Monats-Auswertung', activeBg: 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200' },
+    ],
+  },
+  {
+    title: 'KI & Privater Raum',
+    items: [
+      { to: '/chat', emoji: '💬', title: 'Journal-Chat', desc: 'Antworten aus deinem ganzen Verlauf', activeBg: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200' },
+      { to: '/vault', emoji: '🔒', title: 'Gedankenraum', desc: 'PIN-geschützte Themen & Blasen-Karte', activeBg: 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200' },
+    ],
+  },
+]
+
+function isGroupActive(grp) {
+  return grp.items.some((item) => route.path === item.to)
+}
+
+function toggleGroup(key) {
+  openGroup.value = openGroup.value === key ? null : key
+}
+
+const isMoreActive = computed(() => ['/wins', '/vision', '/people', '/review', '/chat', '/vault'].includes(route.path))
+
 watch(
   () => route.path,
   () => {
     showOverviewSheet.value = false
+    openGroup.value = null
   }
 )
+
+function onDocClick() {
+  openGroup.value = null
+}
+
+function onKeyDown(e) {
+  if (e.key === 'Escape') {
+    openGroup.value = null
+    showOverviewSheet.value = false
+  }
+}
 
 async function loadHealth() {
   try {
@@ -64,11 +154,15 @@ onMounted(() => {
   loadUsage()
   loadAudioStatus()
   window.addEventListener('journal-audio-jobs-changed', onJobsChanged)
+  window.addEventListener('click', onDocClick)
+  window.addEventListener('keydown', onKeyDown)
 })
 
 onUnmounted(() => {
   if (statusPollTimer) clearInterval(statusPollTimer)
   window.removeEventListener('journal-audio-jobs-changed', onJobsChanged)
+  window.removeEventListener('click', onDocClick)
+  window.removeEventListener('keydown', onKeyDown)
 })
 </script>
 
@@ -110,7 +204,7 @@ onUnmounted(() => {
         </router-link>
 
         <!-- 1-Click Switcher to PulseGym (Desktop) -->
-        <div class="hidden lg:inline-flex items-center gap-0.5 rounded-xl bg-slate-900/90 border border-slate-800 p-0.5">
+        <div class="hidden xl:inline-flex items-center gap-0.5 rounded-xl bg-slate-900/90 border border-slate-800 p-0.5">
           <span class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
             PulseJournal
           </span>
@@ -124,35 +218,69 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Desktop Nav -->
-      <nav class="hidden md:flex items-center gap-1.5">
-        <router-link to="/" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/' ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          🎙️ Einsprechen
+      <!-- Clean Grouped Desktop Nav (5 clear slots + Overview Launcher) -->
+      <nav class="hidden md:flex items-center gap-1.5" @click.stop>
+        <router-link
+          to="/"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+          :class="route.path === '/' ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+        >
+          🎙️ Heute
         </router-link>
-        <router-link to="/calendar" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/calendar' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
+        <router-link
+          to="/calendar"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
+          :class="route.path === '/calendar' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+        >
           📅 Kalender
         </router-link>
-        <router-link to="/kanban" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/kanban' ? 'bg-violet-500/15 text-violet-300 border border-violet-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          🗂️ Board
-        </router-link>
-        <router-link to="/wins" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/wins' ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          📌 Pinnwand
-        </router-link>
-        <router-link to="/goals" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/goals' ? 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          🎯 Ziele
-        </router-link>
-        <router-link to="/people" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/people' ? 'bg-pink-500/15 text-pink-400 border border-pink-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          👥 Menschen
-        </router-link>
-        <router-link to="/review" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/review' ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          📖 Rückblick
-        </router-link>
-        <router-link to="/chat" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/chat' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          💬 Chat
-        </router-link>
-        <router-link to="/vault" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition" :class="route.path === '/vault' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'">
-          🔒 Reflexion
-        </router-link>
+
+        <!-- Grouped Dropdowns -->
+        <div v-for="grp in navGroups" :key="grp.key" class="relative">
+          <button
+            type="button"
+            @click="toggleGroup(grp.key)"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5"
+            :class="isGroupActive(grp) || openGroup === grp.key ? grp.activeClass : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+          >
+            <span>{{ grp.emoji }}</span>
+            <span>{{ grp.label }}</span>
+            <span class="text-[10px] opacity-70 transition-transform" :class="openGroup === grp.key ? 'rotate-180' : ''">▾</span>
+          </button>
+
+          <div
+            v-if="openGroup === grp.key"
+            class="absolute left-0 top-full mt-2 w-64 rounded-2xl bg-[#0c1220]/98 border border-slate-800 shadow-2xl p-1.5 space-y-1 z-50 backdrop-blur-xl"
+          >
+            <router-link
+              v-for="item in grp.items"
+              :key="item.to"
+              :to="item.to"
+              class="flex items-start gap-2.5 p-2.5 rounded-xl transition"
+              :class="route.path === item.to ? 'bg-slate-800/90 text-white' : 'hover:bg-slate-900 text-slate-200'"
+            >
+              <span class="text-lg leading-none mt-0.5 shrink-0">{{ item.emoji }}</span>
+              <div class="min-w-0">
+                <div class="text-xs font-bold" :class="route.path === item.to ? item.accent : 'text-white'">
+                  {{ item.title }}
+                </div>
+                <div class="text-[11px] text-slate-400 leading-snug">{{ item.desc }}</div>
+              </div>
+            </router-link>
+          </div>
+        </div>
+
+        <!-- All Features Launcher Button (Desktop) -->
+        <button
+          type="button"
+          @click="showOverviewSheet = true; openGroup = null"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5"
+          :class="showOverviewSheet ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'"
+          title="Alle Bereiche auf einen Blick"
+        >
+          <span>⊞</span>
+          <span>Übersicht</span>
+        </button>
       </nav>
 
       <!-- Mobile Quick Action Pills + Background Status + Budget Pill -->
@@ -191,12 +319,12 @@ onUnmounted(() => {
         </router-link>
         <a
           :href="pulsegymUrl"
-          class="lg:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:text-white transition flex items-center gap-1 min-h-[36px] shrink-0"
+          class="xl:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:text-white transition flex items-center gap-1 min-h-[36px] shrink-0"
           title="Zu PulseGym wechseln"
           aria-label="Zu PulseGym wechseln"
         >
           <span>⇄</span>
-          <span>PulseGym</span>
+          <span class="hidden sm:inline">PulseGym</span>
         </a>
 
         <router-link
@@ -212,7 +340,7 @@ onUnmounted(() => {
     </div>
   </header>
 
-  <!-- Floating Glass Mobile Bottom Dock (matched to PulseGym) -->
+  <!-- Floating Glass Mobile Bottom Dock -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe px-2.5 pt-1 pointer-events-none">
     <div class="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 bg-[#0c1220]/95 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.55)]">
       <router-link
@@ -246,12 +374,12 @@ onUnmounted(() => {
       </router-link>
 
       <router-link
-        to="/review"
+        to="/goals"
         class="flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95"
-        :class="route.path === '/review' ? 'text-cyan-300 bg-cyan-500/12' : 'text-gray-400'"
+        :class="route.path === '/goals' ? 'text-indigo-300 bg-indigo-500/12' : 'text-gray-400'"
       >
-        <span class="text-lg leading-none">📖</span>
-        <span>Rückblick</span>
+        <span class="text-lg leading-none">🎯</span>
+        <span>Ziele</span>
       </router-link>
 
       <button
@@ -261,134 +389,88 @@ onUnmounted(() => {
         :class="showOverviewSheet || isMoreActive ? 'text-emerald-300 bg-emerald-500/12' : 'text-gray-400'"
       >
         <span class="text-lg leading-none">⊞</span>
-        <span>Mehr</span>
+        <span>Übersicht</span>
       </button>
     </div>
   </nav>
 
-  <!-- Mobile Overview / Mehr Bottom Sheet -->
-  <div
-    v-if="showOverviewSheet"
-    class="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sheet-fade"
-    @click.self="showOverviewSheet = false"
-  >
-    <div class="w-full bg-[#0c1220] border-t border-slate-800 rounded-t-3xl p-5 pb-sheet-safe space-y-4 sheet-up">
-      <div class="sheet-handle"></div>
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-sm font-bold text-white">PulseJournal Übersicht</h3>
-          <p class="text-[11px] text-slate-400">Alle Bereiche auf einen Tipp</p>
+  <!-- Unified App-Launcher Overview (Desktop Modal + Mobile Bottom Sheet) -->
+  <Teleport to="body">
+    <div
+      v-if="showOverviewSheet"
+      class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4 sheet-fade"
+      @click.self="showOverviewSheet = false"
+    >
+      <div class="w-full md:max-w-2xl bg-[#0c1220] border-t md:border border-slate-800 rounded-t-3xl md:rounded-3xl p-5 sm:p-6 pb-sheet-safe max-h-[88dvh] overflow-y-auto overscroll-contain space-y-5 sheet-up shadow-2xl">
+        <div class="sheet-handle md:hidden"></div>
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-extrabold text-white">⊞ PulseJournal Übersicht</h3>
+            <p class="text-xs text-slate-400">Alle Funktionen klar geordnet auf einen Blick</p>
+          </div>
+          <button
+            type="button"
+            @click="showOverviewSheet = false"
+            class="w-9 h-9 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 hover:text-white flex items-center justify-center"
+          >
+            ✕
+          </button>
         </div>
-        <button
-          type="button"
-          @click="showOverviewSheet = false"
-          class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300"
-        >
-          ✕
-        </button>
+
+        <div class="space-y-4">
+          <div v-for="sec in launcherSections" :key="sec.title" class="space-y-2">
+            <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">{{ sec.title }}</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              <router-link
+                v-for="item in sec.items"
+                :key="item.to"
+                :to="item.to"
+                class="p-3 rounded-2xl border transition flex items-start gap-3 active:scale-[0.98]"
+                :class="route.path === item.to ? item.activeBg : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-100'"
+              >
+                <span class="text-xl leading-none mt-0.5 shrink-0">{{ item.emoji }}</span>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold leading-snug">{{ item.title }}</div>
+                  <div class="text-[11px] text-slate-400 leading-snug mt-0.5">{{ item.desc }}</div>
+                </div>
+              </router-link>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-800/80">
+          <a
+            :href="pulsegymUrl"
+            class="p-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 transition flex items-center gap-3 active:scale-[0.98]"
+          >
+            <span class="text-2xl">🏋️</span>
+            <div>
+              <div class="text-xs font-bold">PulseGym ⇄</div>
+              <div class="text-[11px] text-emerald-300/80">Training, Workouts &amp; Fitbit</div>
+            </div>
+          </a>
+
+          <router-link
+            v-if="usage"
+            to="/review"
+            class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-1.5"
+          >
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-slate-300 font-medium">KI-Budget</span>
+              <span class="font-mono font-semibold text-white tabular-nums">
+                {{ usage.total_eur.toFixed(2) }} € / {{ usage.cap_eur.toFixed(2) }} €
+              </span>
+            </div>
+            <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                class="h-full rounded-full transition-all"
+                :class="usage.status === 'blocked' ? 'bg-rose-500' : usage.status === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'"
+                :style="{ width: `${Math.min(100, (usage.total_eur / Math.max(0.01, usage.cap_eur)) * 100)}%` }"
+              ></div>
+            </div>
+          </router-link>
+        </div>
       </div>
-
-      <div class="grid grid-cols-2 gap-2.5">
-        <router-link
-          to="/wins"
-          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98]"
-          :class="route.path === '/wins' ? 'bg-amber-400/15 border-amber-400/40 text-amber-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
-        >
-          <span class="text-2xl">📌</span>
-          <div>
-            <div class="text-xs font-bold">Pinnwand</div>
-            <div class="text-[10px] text-slate-400">Erfolge &amp; Fotos</div>
-          </div>
-        </router-link>
-
-        <router-link
-          to="/goals"
-          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98]"
-          :class="route.path === '/goals' ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
-        >
-          <span class="text-2xl">🎯</span>
-          <div>
-            <div class="text-xs font-bold">Ziele</div>
-            <div class="text-[10px] text-slate-400">Wochen-Fortschritt</div>
-          </div>
-        </router-link>
-
-        <router-link
-          to="/people"
-          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98]"
-          :class="route.path === '/people' ? 'bg-pink-500/15 border-pink-500/40 text-pink-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
-        >
-          <span class="text-2xl">👥</span>
-          <div>
-            <div class="text-xs font-bold">Menschen</div>
-            <div class="text-[10px] text-slate-400">Kontakte &amp; Graph</div>
-          </div>
-        </router-link>
-
-        <router-link
-          to="/vault"
-          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98]"
-          :class="route.path === '/vault' ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
-        >
-          <span class="text-2xl">🔒</span>
-          <div class="min-w-0">
-            <div class="text-xs font-bold">Gedankenraum</div>
-            <div class="text-[10px] text-slate-400 truncate">Problemfelder &amp; Ängste • Geschützt</div>
-          </div>
-        </router-link>
-
-        <router-link
-          to="/chat"
-          class="p-3.5 rounded-2xl border transition flex items-center gap-3 active:scale-[0.98] col-span-2"
-          :class="route.path === '/chat' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200' : 'bg-slate-900/80 border-slate-800 text-slate-100'"
-        >
-          <span class="text-2xl">💬</span>
-          <div>
-            <div class="text-xs font-bold">Frag dein Journal (Chat)</div>
-            <div class="text-[10px] text-slate-400">Gesundheit, Schlaf, Training &amp; Tagebuch</div>
-          </div>
-        </router-link>
-
-        <a
-          :href="pulsegymUrl"
-          class="p-3.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-200 transition flex items-center gap-3 active:scale-[0.98]"
-        >
-          <span class="text-2xl">🏋️</span>
-          <div>
-            <div class="text-xs font-bold">PulseGym ⇄</div>
-            <div class="text-[10px] text-emerald-300/80">Training &amp; Fitbit</div>
-          </div>
-        </a>
-      </div>
-
-      <router-link
-        v-if="usage"
-        to="/review"
-        class="block p-3 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2"
-      >
-        <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-300 font-medium">
-            Monatliche KI-Ausgaben
-            <span class="text-[10px] text-slate-500 ml-1">({{ usage.billing?.source === 'bigquery' ? 'BigQuery' : 'Schätzung' }})</span>
-          </span>
-          <span class="font-mono font-semibold text-white tabular-nums">
-            {{ usage.total_eur.toFixed(2) }} € / {{ usage.cap_eur.toFixed(2) }} €
-          </span>
-        </div>
-        <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-          <div
-            class="h-full rounded-full transition-all"
-            :class="usage.status === 'blocked' ? 'bg-rose-500' : usage.status === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'"
-            :style="{ width: `${Math.min(100, (usage.total_eur / Math.max(0.01, usage.cap_eur)) * 100)}%` }"
-          ></div>
-        </div>
-        <div v-if="usage.billing" class="flex items-center justify-between text-[11px] pt-0.5">
-          <span class="text-slate-400">Verfügbares Guthaben</span>
-          <span class="font-mono font-bold text-emerald-300 tabular-nums">
-            {{ usage.billing.available_credit_eur.toFixed(2) }} €
-          </span>
-        </div>
-      </router-link>
     </div>
-  </div>
+  </Teleport>
 </template>

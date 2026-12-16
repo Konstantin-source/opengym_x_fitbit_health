@@ -221,3 +221,50 @@ class ProblemMentionEntity(SQLModel, table=True):
     sentiment: str = "heavy"
     source: str = "journal"
     created_at: datetime = SField(default_factory=utc_now)
+
+
+class VisionBoardEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    year: int = SField(index=True, unique=True)
+    title: str
+    pdf_path: str = ""
+    page_count: int = 0
+    rotation: int = 0  # 0 | 90
+    version: int = 1
+    ai_summary: str = ""
+    themes_json: str = "[]"
+    groups_json: str = "[]"
+    analysis_status: str = "none"  # 'none' | 'running' | 'done' | 'error'
+    analysis_error: str = ""
+    created_at: datetime = SField(default_factory=utc_now)
+    updated_at: datetime = SField(default_factory=utc_now)
+
+
+class VisionBoardPageEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    board_id: int = SField(index=True)
+    version: int = 1
+    page_no: int = 1
+    image_path: str
+    thumb_path: str
+    width: int = 0
+    height: int = 0
+
+
+class VisionItemEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    board_id: int = SField(index=True)
+    version: int = 1
+    page_no: int = 1
+    title: str
+    description: str = ""
+    emoji: str = "🎯"
+    category: str = "Persönlich"
+    bbox_json: str = "{}"  # {"x": float, "y": float, "w": float, "h": float}
+    suggestion_json: str = "{}"
+    group_key: str = ""
+    linked_goal_id: Optional[str] = SField(default=None, index=True)
+    is_achieved: bool = False
+    status: str = SField(default="pending", index=True)  # 'pending' | 'accepted' | 'dismissed' | 'manual' | 'superseded'
+    crop_path: str = ""
+    created_at: datetime = SField(default_factory=utc_now)

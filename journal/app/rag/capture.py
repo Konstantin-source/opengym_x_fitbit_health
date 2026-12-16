@@ -105,8 +105,8 @@ REGELN FÜR MENSCHEN:
 - Erkenne alle erwähnten Personen (auch Vornamen, Spitznamen, 'Mama', 'Papa').
 - Matche gegen die bekannte Personenliste über Name oder Aliase und setze `matched_person_id`. Ist die Person neu, setze `matched_person_id: null`.
 - Schreibe `summary` immer in Ich-Form (z. B. „Kurz bei ihr vorbeigeschaut“ statt „Geht kurz zu ihr rüber“).
-- Fülle `person_connections` NUR DANN, wenn im Text/Audio ausdrücklich gesagt wird oder klar hervorgeht, dass zwei Personen miteinander zu tun haben (z. B. sich gemeinsam getroffen haben, zusammen bei derselben Aktivität/Gruppe waren, sich kennen oder in einer genannten Beziehung stehen).
-- WICHTIG: Verbinde NIEMALS zwei Personen nur deshalb, weil beide am selben Tag oder hintereinander im selben Eintrag erwähnt werden (z. B. „Morgens mit Mama telefoniert, abends mit Alex trainiert“ -> `person_connections: []`)!
+- Fülle `person_connections` DANN, wenn im Text/Audio ausdrücklich gesagt wird oder klar hervorgeht, dass zwei Personen miteinander zu tun haben (z. B. sich gemeinsam getroffen haben, zusammen bei derselben Aktivität/Gruppe waren, sich kennen oder eindeutig zur selben Familie gehören, wie Eltern/Mama/Papa und Geschwister/Schwestern/Brüder).
+- WICHTIG: Verbinde NIEMALS zwei fremde/unabhängige Personen nur deshalb, weil beide am selben Tag getrennt erwähnt werden (z. B. „Morgens mit Mama telefoniert, abends mit Alex trainiert“ -> `person_connections: []`)!
 
 REGELN FÜR WINS (Pinnwand-Vorschläge):
 - Schlage NUR echte Erfolge, Meilensteine, persönliche Bestleistungen, überwundene Hürden oder besonders schöne soziale Momente vor (0 bis max. 3). Nicht jeder Alltagstag braucht einen Win.

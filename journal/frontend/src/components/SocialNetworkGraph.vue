@@ -8,12 +8,16 @@ const props = defineProps({
   disableEsc: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['select-person', 'close'])
+const emit = defineEmits(['select-person', 'request-merge', 'request-connect', 'connect-family', 'close'])
 
 const svgRef = ref(null)
 const layoutMode = ref('circle') // 'circle' | 'recency'
 const filterCircle = ref('')
 const hoveredId = ref(null)
+const draggingNodeId = ref(null)
+const mergeTargetId = ref(null)
+const connectMode = ref(false)
+const connectFirstNode = ref(null)
 
 // Camera (pan & zoom)
 const viewBoxWidth = 860
@@ -333,12 +337,53 @@ function beginPinchIfTwoPointers() {
   return false
 }
 
+const draggedNodeObj = computed(() =>
+  draggingNodeId.value !== null ? simNodeMap.value[draggingNodeId.value] || null : null
+)
+const mergeTargetObj = computed(() =>
+  mergeTargetId.value !== null ? simNodeMap.value[mergeTargetId.value] || null : null
+)
+
+function findMergeTarget(dragged) {
+  if (!dragged) return null
+  let best = null
+  let bestDist = Infinity
+  for (const n of simNodes.value) {
+    if (n.id === dragged.id) continue
+    const dist = Math.hypot(n.x - dragged.x, n.y - dragged.y)
+    const threshold = (n.r + dragged.r) * 0.95
+    if (dist < threshold && dist < bestDist) {
+      best = n
+      bestDist = dist
+    }
+  }
+  return best
+}
+
+function toggleConnectMode() {
+  connectMode.value = !connectMode.value
+  connectFirstNode.value = null
+}
+
 function onNodePointerDown(n, e) {
   e.stopPropagation()
+  if (connectMode.value) {
+    if (!connectFirstNode.value) {
+      connectFirstNode.value = n
+    } else if (connectFirstNode.value.id === n.id) {
+      connectFirstNode.value = null
+    } else {
+      emit('request-connect', { source: connectFirstNode.value, target: n })
+      connectFirstNode.value = null
+    }
+    return
+  }
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   if (beginPinchIfTwoPointers()) return
 
   draggingNode = n
+  draggingNodeId.value = n.id
+  mergeTargetId.value = null
   dragMoved = false
   pointerStart = { x: e.clientX, y: e.clientY }
   const pt = clientToSvg(e.clientX, e.clientY)
@@ -380,6 +425,8 @@ function onPointerMove(e) {
     draggingNode.fy = pt.y
     draggingNode.x = pt.x
     draggingNode.y = pt.y
+    const target = dragMoved ? findMergeTarget(draggingNode) : null
+    mergeTargetId.value = target ? target.id : null
   } else if (isPanning && svgRef.value) {
     const rect = svgRef.value.getBoundingClientRect()
     const scaleX = viewBoxWidth / rect.width
@@ -397,11 +444,21 @@ function onPointerUp(e) {
 
   if (draggingNode) {
     const released = draggingNode
+    const targetId = mergeTargetId.value
     draggingNode = null
+    draggingNodeId.value = null
+    mergeTargetId.value = null
     released.fx = null
     released.fy = null
     if (!dragMoved) {
       emit('select-person', released)
+    } else if (targetId !== null) {
+      const target = simNodeMap.value[targetId]
+      if (target && target.id !== released.id) {
+        emit('request-merge', { source: released, target })
+      }
+      simAlpha = 0.45
+      startLoop()
     } else {
       simAlpha = 0.45
       startLoop()
@@ -507,6 +564,25 @@ onUnmounted(() => {
           <span>{{ c.name }}</span>
         </button>
       </div>
+
+        <button
+          type="button"
+          @click="toggleConnectMode"
+          class="px-2.5 py-1.5 rounded-xl font-semibold border transition min-h-[34px] shrink-0"
+          :class="connectMode ? 'bg-violet-500/25 border-violet-400 text-violet-200' : 'bg-gray-900 border-gray-800 text-gray-300 hover:text-white'"
+          title="Zwei Personen durch Antippen miteinander verbinden"
+        >
+          {{ connectMode ? '🔗 Verbinden aktiv' : '🔗 Verbinden' }}
+        </button>
+
+        <button
+          type="button"
+          @click="emit('connect-family')"
+          class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold transition min-h-[34px] shrink-0"
+          title="Alle Personen im Kreis Familie miteinander verbinden"
+        >
+          👨‍👩‍👧‍👦 Familie vernetzen
+        </button>
 
       <button
         v-if="fullscreen"
@@ -646,6 +722,29 @@ onUnmounted(() => {
             @pointerleave="hoveredId = null"
             @pointerdown="onNodePointerDown(n, $event)"
           >
+            <!-- Merge Target Halo -->
+            <circle
+              v-if="mergeTargetId === n.id"
+              cx="0"
+              cy="0"
+              :r="n.r + 10"
+              fill="rgba(244, 114, 182, 0.2)"
+              stroke="#f472b6"
+              stroke-width="2.5"
+              stroke-dasharray="5 3"
+            />
+
+            <!-- Connect Source Halo -->
+            <circle
+              v-if="connectFirstNode?.id === n.id"
+              cx="0"
+              cy="0"
+              :r="n.r + 10"
+              fill="rgba(167, 139, 250, 0.22)"
+              stroke="#a78bfa"
+              stroke-width="2.5"
+            />
+
             <!-- Pulsing Reconnect Halo -->
             <circle
               v-if="n.overdue_reconnect"
@@ -720,6 +819,22 @@ onUnmounted(() => {
           </g>
         </g>
       </svg>
+
+      <!-- Merge Drop Banner -->
+      <div
+        v-if="draggedNodeObj && mergeTargetObj"
+        class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-pink-950/95 border border-pink-400/60 text-xs font-bold text-pink-100 shadow-2xl whitespace-nowrap"
+      >
+        🔀 Loslassen, um „{{ draggedNodeObj.name }}“ in „{{ mergeTargetObj.name }}“ zu verschmelzen
+      </div>
+
+      <!-- Connect Mode Banner -->
+      <div
+        v-else-if="connectMode"
+        class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-violet-950/95 border border-violet-400/60 text-xs font-bold text-violet-100 shadow-2xl whitespace-nowrap"
+      >
+        {{ connectFirstNode ? `🔗 Tippe eine zweite Person an, um sie mit „${connectFirstNode.name}“ zu verbinden` : '🔗 Verbinden-Modus: Tippe erst Person A, dann Person B an' }}
+      </div>
 
       <!-- Empty State Overlay -->
       <div

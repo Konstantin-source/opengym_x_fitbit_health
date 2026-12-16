@@ -11,6 +11,18 @@ const showAddSheet = ref(false)
 const mergeTargetId = ref('')
 const connectTargetId = ref('')
 const connectContext = ref('')
+const pendingMerge = ref(null) // { source, target }
+const isMerging = ref(false)
+const toastMsg = ref('')
+const draggedPersonId = ref(null)
+const dropTargetPersonId = ref(null)
+
+function showToast(msg) {
+  toastMsg.value = msg
+  setTimeout(() => {
+    if (toastMsg.value === msg) toastMsg.value = ''
+  }, 4500)
+}
 
 const circleColors = {
   'Partner·in': '#f472b6',
@@ -145,19 +157,146 @@ async function createPerson() {
 
 async function mergeSelectedPerson() {
   if (!selectedPerson.value || !mergeTargetId.value) return
-  if (!confirm(`"${selectedPerson.value.name}" wirklich mit der gewählten Person zusammenführen?`)) return
-  const res = await fetch('/api/people/merge', {
+  const target = people.value.find((p) => p.id === Number(mergeTargetId.value))
+  if (!target) return
+  openMergeConfirm({ source: selectedPerson.value, target })
+}
+
+function openMergeConfirm(payload) {
+  if (!payload?.source || !payload?.target) return
+  if (payload.source.id === payload.target.id) return
+  pendingMerge.value = { source: payload.source, target: payload.target }
+}
+
+function swapMergeDirection() {
+  if (!pendingMerge.value) return
+  pendingMerge.value = {
+    source: pendingMerge.value.target,
+    target: pendingMerge.value.source,
+  }
+}
+
+const mergePreview = computed(() => {
+  if (!pendingMerge.value) return null
+  const { source, target } = pendingMerge.value
+  const peopleById = Object.fromEntries(people.value.map((p) => [p.id, p]))
+  const targetLower = (target.name || '').trim().toLowerCase()
+  const aliasSet = new Set()
+  for (const al of target.aliases || []) {
+    const clean = String(al || '').trim().toLowerCase()
+    if (clean) aliasSet.add(clean)
+  }
+  if (source.name) aliasSet.add(source.name.trim().toLowerCase())
+  for (const al of source.aliases || []) {
+    const clean = String(al || '').trim().toLowerCase()
+    if (clean) aliasSet.add(clean)
+  }
+  aliasSet.delete(targetLower)
+
+  const transferredConnNames = []
+  const seenOtherIds = new Set()
+  for (const l of networkLinks.value) {
+    if (l.source !== source.id && l.target !== source.id) continue
+    const otherId = l.source === source.id ? l.target : l.source
+    if (otherId === target.id || seenOtherIds.has(otherId)) continue
+    seenOtherIds.add(otherId)
+    const other = peopleById[otherId]
+    if (other?.name) transferredConnNames.push(other.name)
+  }
+
+  return {
+    aliasesAfter: Array.from(aliasSet).sort(),
+    sourceInteractions: source.total_count || 0,
+    transferredConnNames,
+    notesMerged: Boolean((source.notes || '').trim() && !(target.notes || '').includes((source.notes || '').trim())),
+  }
+})
+
+async function confirmMerge() {
+  if (!pendingMerge.value || isMerging.value) return
+  const { source, target } = pendingMerge.value
+  isMerging.value = true
+  try {
+    const res = await fetch('/api/people/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source_id: source.id,
+        target_id: target.id,
+      }),
+    })
+    if (res.ok) {
+      pendingMerge.value = null
+      if (selectedPerson.value && (selectedPerson.value.id === source.id || selectedPerson.value.id === target.id)) {
+        selectedPerson.value = null
+      }
+      await loadPeople()
+      showToast(`✓ „${source.name}“ wurde in „${target.name}“ verschmolzen.`)
+    }
+  } finally {
+    isMerging.value = false
+  }
+}
+
+async function handleQuickConnect(payload) {
+  if (!payload?.source || !payload?.target || payload.source.id === payload.target.id) return
+  const res = await fetch('/api/people/connections', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      source_id: selectedPerson.value.id,
-      target_id: Number(mergeTargetId.value),
+      person_a_id: payload.source.id,
+      person_b_id: payload.target.id,
+      context: payload.source.circle === 'Familie' && payload.target.circle === 'Familie' ? 'Familie' : '',
     }),
   })
   if (res.ok) {
-    selectedPerson.value = null
     await loadPeople()
+    showToast(`🔗 „${payload.source.name}“ & „${payload.target.name}“ verbunden.`)
   }
+}
+
+async function connectFamily() {
+  const res = await fetch('/api/people/connections/family', { method: 'POST' })
+  if (res.ok) {
+    const data = await res.json()
+    await loadPeople()
+    if (data.created > 0) {
+      showToast(`👨‍👩‍👧‍👦 ${data.created} fehlende Familien-Verbindung(en) ergänzt!`)
+    } else if (data.family_count < 2) {
+      showToast('ℹ️ Mindestens 2 Personen im Kreis „Familie“ nötig.')
+    } else {
+      showToast('✓ Alle Personen im Kreis „Familie“ sind bereits miteinander verbunden.')
+    }
+  }
+}
+
+function onListDragStart(person, e) {
+  draggedPersonId.value = person.id
+  dropTargetPersonId.value = null
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', String(person.id))
+  }
+}
+
+function onListDragOver(person, e) {
+  if (!draggedPersonId.value || draggedPersonId.value === person.id) return
+  e.preventDefault()
+  dropTargetPersonId.value = person.id
+}
+
+function onListDrop(targetPerson) {
+  const srcId = draggedPersonId.value
+  draggedPersonId.value = null
+  dropTargetPersonId.value = null
+  if (!srcId || srcId === targetPerson.id) return
+  const source = people.value.find((p) => p.id === srcId)
+  if (source) openMergeConfirm({ source, target: targetPerson })
+}
+
+function onListDragEnd() {
+  draggedPersonId.value = null
+  dropTargetPersonId.value = null
 }
 
 async function deleteSelectedPerson() {
@@ -185,6 +324,16 @@ onMounted(loadPeople)
       <div class="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
         <button
           type="button"
+          @click="connectFamily"
+          class="px-3.5 py-2.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-xs font-bold min-h-[44px] flex items-center gap-1.5 transition"
+          title="Alle Personen im Kreis Familie miteinander verbinden"
+        >
+          <span>👨‍👩‍👧‍👦</span>
+          <span>Familie vernetzen</span>
+        </button>
+
+        <button
+          type="button"
           @click="showFullscreenNetwork = true"
           class="px-4 py-2.5 rounded-2xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-400/45 text-pink-200 text-xs font-extrabold min-h-[44px] flex items-center gap-1.5 transition"
         >
@@ -196,6 +345,10 @@ onMounted(loadPeople)
           + Person
         </button>
       </div>
+    </div>
+
+    <div v-if="toastMsg" class="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 font-semibold">
+      {{ toastMsg }}
     </div>
 
     <!-- Reconnect Radar -->
@@ -226,12 +379,73 @@ onMounted(loadPeople)
       <SocialNetworkGraph
         v-if="showFullscreenNetwork"
         fullscreen
-        :disable-esc="Boolean(selectedPerson)"
+        :disable-esc="Boolean(selectedPerson || pendingMerge)"
         :nodes="people"
         :links="networkLinks"
         @close="showFullscreenNetwork = false"
         @select-person="openPerson"
+        @request-merge="openMergeConfirm"
+        @request-connect="handleQuickConnect"
+        @connect-family="connectFamily"
       />
+    </Teleport>
+
+    <!-- MERGE CONFIRM MODAL (Drag-to-Merge & Detail Merge) -->
+    <Teleport to="body">
+      <div
+        v-if="pendingMerge && mergePreview"
+        class="fixed inset-0 bg-black/80 backdrop-blur-sm z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        @click.self="pendingMerge = null"
+      >
+        <div class="bg-gray-900 border border-pink-500/40 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 text-xs">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-white">🔀 Personen zusammenführen</h3>
+            <button type="button" @click="pendingMerge = null" class="w-9 h-9 rounded-xl bg-gray-800 text-gray-300">✕</button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-gray-950 border border-gray-800">
+            <div class="min-w-0 flex-1">
+              <span class="text-[10px] uppercase tracking-wider text-rose-300 block">Wird aufgelöst</span>
+              <span class="font-bold text-sm text-white truncate block">{{ pendingMerge.source.name }}</span>
+            </div>
+            <button
+              type="button"
+              @click="swapMergeDirection"
+              class="px-2.5 py-1.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold shrink-0"
+              title="Richtung tauschen"
+            >
+              ⇄
+            </button>
+            <div class="min-w-0 flex-1 text-right">
+              <span class="text-[10px] uppercase tracking-wider text-emerald-300 block">Bleibt bestehen</span>
+              <span class="font-bold text-sm text-white truncate block">{{ pendingMerge.target.name }}</span>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-gray-300 bg-gray-950/70 p-3 rounded-2xl border border-gray-800">
+            <p>• <b>{{ mergePreview.sourceInteractions }}</b> Interaktion(en) werden übernommen.</p>
+            <p v-if="mergePreview.aliasesAfter.length">
+              • Aliase danach: <span class="text-pink-200">{{ mergePreview.aliasesAfter.join(', ') }}</span>
+            </p>
+            <p v-if="mergePreview.transferredConnNames.length">
+              • Übertragene Verbindungen: <span class="text-violet-200">{{ mergePreview.transferredConnNames.join(', ') }}</span>
+            </p>
+            <p v-if="mergePreview.notesMerged">• Notizen werden zusammengeführt.</p>
+          </div>
+
+          <div class="flex justify-end gap-2">
+            <button type="button" @click="pendingMerge = null" class="px-4 py-2 rounded-xl bg-gray-800 text-gray-300">Abbrechen</button>
+            <button
+              type="button"
+              @click="confirmMerge"
+              :disabled="isMerging"
+              class="px-4 py-2 rounded-xl bg-pink-500 text-white font-bold disabled:opacity-40"
+            >
+              {{ isMerging ? 'Führe zusammen…' : 'Zusammenführen' }}
+            </button>
+          </div>
+        </div>
+      </div>
     </Teleport>
 
     <!-- LIST VIEW (Always cleanly scrollable) -->
@@ -249,8 +463,15 @@ onMounted(loadPeople)
             <button
               v-for="p in peopleByCircle(circle)"
               :key="p.id"
+              draggable="true"
+              @dragstart="onListDragStart(p, $event)"
+              @dragover="onListDragOver(p, $event)"
+              @drop.prevent="onListDrop(p)"
+              @dragend="onListDragEnd"
               @click="openPerson(p)"
-              class="bg-gray-900 border border-gray-800 hover:border-gray-700 rounded-2xl p-4 flex items-center gap-3.5 text-left transition"
+              class="bg-gray-900 border rounded-2xl p-4 flex items-center gap-3.5 text-left transition"
+              :class="dropTargetPersonId === p.id ? 'border-pink-400 ring-2 ring-pink-400/50 bg-pink-950/20' : draggedPersonId === p.id ? 'opacity-45 border-gray-800' : 'border-gray-800 hover:border-gray-700'"
+              title="Ziehen auf eine andere Person zum Zusammenführen"
             >
               <span class="w-11 h-11 rounded-full flex items-center justify-center font-black text-gray-950 text-sm shrink-0" :style="{ backgroundColor: p.color }">
                 {{ p.name.slice(0, 2).toUpperCase() }}

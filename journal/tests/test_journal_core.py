@@ -857,3 +857,63 @@ def test_kanban_duration_assignment_and_settings(client):
     assert del_lbl.status_code == 200
     remaining_ids = [l["id"] for l in client.get("/api/kanban/board").json()["labels"]]
     assert lbl["id"] not in remaining_ids
+
+
+def test_family_auto_connect_and_vision_board_image_flow(client):
+    # 1. Family auto-connect links sisters & parents in circle "Familie" without duplicates
+    p1 = client.post("/api/people", json={"name": "Mama", "circle": "Familie"}).json()
+    p2 = client.post("/api/people", json={"name": "Papa", "circle": "Familie"}).json()
+    p3 = client.post("/api/people", json={"name": "Schwester", "circle": "Familie"}).json()
+    client.post("/api/people", json={"name": "Alex", "circle": "Freunde"})
+
+    fam1 = client.post("/api/people/connections/family")
+    assert fam1.status_code == 200
+    assert fam1.json()["created"] == 3  # 3 pairs among 3 family members
+
+    fam2 = client.post("/api/people/connections/family")
+    assert fam2.status_code == 200
+    assert fam2.json()["created"] == 0  # idempotent
+
+    net = client.get("/api/people/network").json()
+    assert len(net["links"]) == 3
+
+    # 2. Vision Board image upload + manual item + achieve toggle
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (600, 400), color=(30, 80, 140)).save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    insp = client.post("/api/vision-boards/inspect", files={"file": ("vision.png", img_bytes, "image/png")})
+    assert insp.status_code == 200
+    assert insp.json()["file_type"] == "image"
+    assert insp.json()["is_landscape"] is True
+
+    up = client.post(
+        "/api/vision-boards",
+        data={"year": "2026", "title": "Vision 2026", "rotate": "0", "auto_analyze": "false"},
+        files={"file": ("vision.png", img_bytes, "image/png")},
+    )
+    assert up.status_code == 200
+    board = up.json()
+    assert board["year"] == 2026
+    assert len(board["pages"]) == 1
+
+    add_it = client.post(
+        "/api/vision-items",
+        json={
+            "year": 2026,
+            "page_no": 1,
+            "title": "Japan-Reise",
+            "emoji": "🗾",
+            "category": "Persönlich",
+            "bbox": {"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3},
+        },
+    )
+    assert add_it.status_code == 200
+    item_id = add_it.json()["items"][0]["id"]
+
+    toggled = client.patch(f"/api/vision-items/{item_id}", json={"is_achieved": True})
+    assert toggled.status_code == 200
+    assert toggled.json()["items"][0]["is_unlocked"] is True

@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from app import opengym
+from app import opengym, vision as vision_mod
 from app.config import settings
 from app.analytics.insights import (
     compute_diary_streak,
@@ -49,6 +49,9 @@ from app.models.schemas import (
     KanbanSettingsEntity,
     PersonEntity,
     PersonRelationEntity,
+    VisionBoardEntity,
+    VisionBoardPageEntity,
+    VisionItemEntity,
     WinEntity,
     WinPhotoEntity,
 )
@@ -1904,6 +1907,41 @@ def create_person_connection(payload: PersonConnectionCreate, session: Session =
     }
 
 
+@router.post("/people/connections/family")
+def connect_family_members(session: Session = Depends(get_session)):
+    """Connects all people in the 'Familie' circle with each other (skipping existing links)."""
+    family_people = list(
+        session.exec(select(PersonEntity).where(PersonEntity.circle == "Familie")).all()
+    )
+    if len(family_people) < 2:
+        return {"status": "ok", "created": 0, "family_count": len(family_people)}
+
+    existing_pairs = {
+        (min(r.person_a_id, r.person_b_id), max(r.person_a_id, r.person_b_id))
+        for r in session.exec(select(PersonRelationEntity)).all()
+    }
+    created = 0
+    for i in range(len(family_people)):
+        for j in range(i + 1, len(family_people)):
+            a_id = min(family_people[i].id, family_people[j].id)
+            b_id = max(family_people[i].id, family_people[j].id)
+            if (a_id, b_id) in existing_pairs:
+                continue
+            session.add(
+                PersonRelationEntity(
+                    person_a_id=a_id,
+                    person_b_id=b_id,
+                    context="Familie",
+                    source="manual",
+                )
+            )
+            existing_pairs.add((a_id, b_id))
+            created += 1
+    if created:
+        session.commit()
+    return {"status": "ok", "created": created, "family_count": len(family_people)}
+
+
 @router.delete("/people/connections")
 def delete_person_connection(person_a_id: int, person_b_id: int, session: Session = Depends(get_session)):
     a_id = min(person_a_id, person_b_id)
@@ -3376,3 +3414,633 @@ async def live_coach_ws(websocket: WebSocket, entry_date: Optional[str] = None):
             await websocket.close()
         except Exception:
             pass
+
+
+# --- 10. Vision Board (PDF & Image Upload, AI Analysis, Goal Links & Unlock) ---
+
+def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[str, Any]:
+    pages = list(
+        session.exec(
+            select(VisionBoardPageEntity).where(
+                VisionBoardPageEntity.board_id == board.id,
+                VisionBoardPageEntity.version == board.version,
+            )
+        ).all()
+    )
+    pages.sort(key=lambda p: p.page_no)
+
+    items = list(
+        session.exec(
+            select(VisionItemEntity).where(
+                VisionItemEntity.board_id == board.id,
+                VisionItemEntity.version == board.version,
+                VisionItemEntity.status != "dismissed",
+            )
+        ).all()
+    )
+    items.sort(key=lambda it: (it.page_no, it.id or 0))
+
+    goals_by_id = {g.goal_id: g for g in session.exec(select(GoalEntity)).all()}
+
+    try:
+        themes = json.loads(board.themes_json or "[]")
+    except Exception:
+        themes = []
+    try:
+        raw_groups = json.loads(board.groups_json or "[]")
+    except Exception:
+        raw_groups = []
+
+    items_by_group: dict[str, list[VisionItemEntity]] = {}
+    for it in items:
+        if it.group_key:
+            items_by_group.setdefault(it.group_key, []).append(it)
+
+    serialized_groups = []
+    for grp in raw_groups:
+        gk = grp.get("group_key") or ""
+        grp_items = items_by_group.get(gk, [])
+        accepted_goal_id = next((it.linked_goal_id for it in grp_items if it.linked_goal_id), None)
+        is_accepted = bool(accepted_goal_id) or (bool(grp_items) and all(it.status == "accepted" for it in grp_items))
+        serialized_groups.append({
+            **grp,
+            "item_count": len(grp_items),
+            "is_accepted": is_accepted,
+            "linked_goal_id": accepted_goal_id,
+        })
+
+    serialized_items = []
+    for it in items:
+        try:
+            bbox = json.loads(it.bbox_json or "{}")
+        except Exception:
+            bbox = {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
+        try:
+            suggestion = json.loads(it.suggestion_json or "{}")
+        except Exception:
+            suggestion = {}
+        linked_goal = goals_by_id.get(it.linked_goal_id) if it.linked_goal_id else None
+        is_unlocked = bool(it.is_achieved) or (linked_goal is not None and not linked_goal.is_active)
+        serialized_items.append({
+            "id": it.id,
+            "board_id": it.board_id,
+            "page_no": it.page_no,
+            "title": it.title,
+            "description": it.description,
+            "emoji": it.emoji,
+            "category": it.category,
+            "bbox": bbox,
+            "suggestion": suggestion,
+            "group_key": it.group_key,
+            "linked_goal_id": it.linked_goal_id,
+            "linked_goal_title": linked_goal.title if linked_goal else None,
+            "linked_goal_emoji": linked_goal.emoji if linked_goal else None,
+            "is_achieved": bool(it.is_achieved),
+            "is_unlocked": is_unlocked,
+            "status": it.status,
+            "crop_url": f"/api/media/{it.crop_path}" if it.crop_path else None,
+        })
+
+    return {
+        "id": board.id,
+        "year": board.year,
+        "title": board.title,
+        "page_count": board.page_count,
+        "rotation": board.rotation,
+        "version": board.version,
+        "ai_summary": board.ai_summary,
+        "themes": themes,
+        "groups": serialized_groups,
+        "analysis_status": board.analysis_status,
+        "analysis_error": board.analysis_error,
+        "pages": [
+            {
+                "page_no": p.page_no,
+                "image_url": f"/api/media/{p.image_path}",
+                "thumb_url": f"/api/media/{p.thumb_path}",
+                "width": p.width,
+                "height": p.height,
+            }
+            for p in pages
+        ],
+        "items": serialized_items,
+    }
+
+
+def _run_vision_analysis_job(board_id: int, version: int):
+    with Session(engine) as session:
+        board = session.get(VisionBoardEntity, board_id)
+        if not board or board.version != version:
+            return
+        try:
+            pages = list(
+                session.exec(
+                    select(VisionBoardPageEntity).where(
+                        VisionBoardPageEntity.board_id == board.id,
+                        VisionBoardPageEntity.version == version,
+                    )
+                ).all()
+            )
+            pages.sort(key=lambda p: p.page_no)
+            active_goals = [
+                {
+                    "goal_id": g.goal_id,
+                    "title": g.title,
+                    "category": g.category,
+                    "kind": g.kind,
+                }
+                for g in session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all()
+            ]
+            result = vision_mod.analyze_vision_board(
+                year=board.year,
+                pages=[{"page_no": p.page_no, "image_path": p.image_path} for p in pages],
+                active_goals=active_goals,
+                session=session,
+            )
+
+            # Remove previous AI-generated pending items for this version (keep manual/accepted)
+            old_items = list(
+                session.exec(
+                    select(VisionItemEntity).where(
+                        VisionItemEntity.board_id == board.id,
+                        VisionItemEntity.version == version,
+                        VisionItemEntity.status == "pending",
+                    )
+                ).all()
+            )
+            for oi in old_items:
+                session.delete(oi)
+
+            pages_by_no = {p.page_no: p for p in pages}
+            for idx, det in enumerate(result.items):
+                page = pages_by_no.get(det.page_no) or (pages[0] if pages else None)
+                if not page:
+                    continue
+                bbox = vision_mod.box2d_to_bbox(det.box_2d)
+                crop_rel = f"vision/{board.year}/v{version}/crops/item_{idx + 1}.webp"
+                saved_crop = vision_mod.crop_vision_item(page.image_path, bbox, crop_rel)
+                item = VisionItemEntity(
+                    board_id=board.id,
+                    version=version,
+                    page_no=page.page_no,
+                    title=(det.title or "Vision-Element").strip()[:120],
+                    description=(det.description or "").strip(),
+                    emoji=(det.emoji or "🎯")[:8],
+                    category=det.category or "Persönlich",
+                    bbox_json=json.dumps(bbox),
+                    suggestion_json=json.dumps(det.suggestion.model_dump() if det.suggestion else {}, ensure_ascii=False),
+                    group_key=(det.group_key or "").strip()[:60],
+                    linked_goal_id=det.match_goal_id if det.match_goal_id else None,
+                    status="pending",
+                    crop_path=saved_crop,
+                )
+                session.add(item)
+
+            board.ai_summary = result.summary or ""
+            board.themes_json = json.dumps(result.themes or [], ensure_ascii=False)
+            board.groups_json = json.dumps([g.model_dump() for g in (result.groups or [])], ensure_ascii=False)
+            board.analysis_status = "done"
+            board.analysis_error = ""
+            board.updated_at = _utc_now()
+            session.add(board)
+            session.commit()
+        except Exception as exc:
+            logger.warning("Vision analysis failed for board %s: %s", board_id, exc)
+            board.analysis_status = "error"
+            board.analysis_error = str(exc)[:300]
+            board.updated_at = _utc_now()
+            session.add(board)
+            session.commit()
+
+
+@router.post("/vision-boards/inspect")
+async def inspect_vision_board_upload(file: UploadFile = File(...)):
+    raw = await file.read()
+    try:
+        return vision_mod.inspect_vision_bytes(raw, filename=file.filename or "")
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@router.get("/vision-boards")
+def list_vision_boards(session: Session = Depends(get_session)):
+    boards = list(session.exec(select(VisionBoardEntity)).all())
+    boards.sort(key=lambda b: b.year, reverse=True)
+    out = []
+    for b in boards:
+        first_page = session.exec(
+            select(VisionBoardPageEntity).where(
+                VisionBoardPageEntity.board_id == b.id,
+                VisionBoardPageEntity.version == b.version,
+                VisionBoardPageEntity.page_no == 1,
+            )
+        ).first()
+        items = list(
+            session.exec(
+                select(VisionItemEntity).where(
+                    VisionItemEntity.board_id == b.id,
+                    VisionItemEntity.version == b.version,
+                    VisionItemEntity.status != "dismissed",
+                )
+            ).all()
+        )
+        out.append({
+            "id": b.id,
+            "year": b.year,
+            "title": b.title,
+            "page_count": b.page_count,
+            "analysis_status": b.analysis_status,
+            "item_count": len(items),
+            "thumb_url": f"/api/media/{first_page.thumb_path}" if first_page else None,
+        })
+    return {"boards": out}
+
+
+@router.post("/vision-boards")
+async def upload_vision_board(
+    year: int = Form(...),
+    title: str = Form(""),
+    rotate: int = Form(0),
+    auto_analyze: bool = Form(True),
+    file: UploadFile = File(...),
+    background_tasks: BackgroundTasks = None,
+    session: Session = Depends(get_session),
+):
+    if year < 2000 or year > 2100:
+        raise HTTPException(status_code=400, detail="Ungültiges Jahr.")
+    raw = await file.read()
+    existing = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    next_version = (existing.version + 1) if existing else 1
+    rot = 90 if int(rotate or 0) == 90 else 0
+
+    try:
+        rendered = vision_mod.render_vision_file(
+            raw, year=year, version=next_version, rotate=rot, filename=file.filename or ""
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+    if existing:
+        board = existing
+        board.title = title.strip() or f"Vision {year}"
+        board.pdf_path = rendered["source_path"]
+        board.page_count = rendered["page_count"]
+        board.rotation = rot
+        board.version = next_version
+        board.ai_summary = ""
+        board.themes_json = "[]"
+        board.groups_json = "[]"
+        board.analysis_status = "running" if auto_analyze else "none"
+        board.analysis_error = ""
+        board.updated_at = _utc_now()
+    else:
+        board = VisionBoardEntity(
+            year=year,
+            title=title.strip() or f"Vision {year}",
+            pdf_path=rendered["source_path"],
+            page_count=rendered["page_count"],
+            rotation=rot,
+            version=next_version,
+            analysis_status="running" if auto_analyze else "none",
+        )
+    session.add(board)
+    session.commit()
+    session.refresh(board)
+
+    for p in rendered["pages"]:
+        session.add(
+            VisionBoardPageEntity(
+                board_id=board.id,
+                version=next_version,
+                page_no=p["page_no"],
+                image_path=p["image_path"],
+                thumb_path=p["thumb_path"],
+                width=p["width"],
+                height=p["height"],
+            )
+        )
+    session.commit()
+
+    if auto_analyze and background_tasks is not None:
+        background_tasks.add_task(_run_vision_analysis_job, board.id, next_version)
+
+    return _serialize_vision_board(session, board)
+
+
+@router.get("/vision-boards/{year}")
+def get_vision_board(year: int, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    return _serialize_vision_board(session, board)
+
+
+@router.post("/vision-boards/{year}/rotate")
+def rotate_vision_board(year: int, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    src_file = settings.media_path / board.pdf_path
+    if not src_file.exists():
+        raise HTTPException(status_code=404, detail="Originaldatei nicht gefunden.")
+
+    new_rot = 0 if board.rotation == 90 else 90
+    next_version = board.version + 1
+    rendered = vision_mod.render_vision_file(
+        src_file.read_bytes(), year=year, version=next_version, rotate=new_rot, filename=src_file.name
+    )
+
+    old_items = list(
+        session.exec(
+            select(VisionItemEntity).where(
+                VisionItemEntity.board_id == board.id,
+                VisionItemEntity.version == board.version,
+                VisionItemEntity.status != "dismissed",
+            )
+        ).all()
+    )
+    pages_by_no = {p["page_no"]: p for p in rendered["pages"]}
+
+    board.pdf_path = rendered["source_path"]
+    board.page_count = rendered["page_count"]
+    board.rotation = new_rot
+    board.version = next_version
+    board.updated_at = _utc_now()
+    session.add(board)
+
+    for p in rendered["pages"]:
+        session.add(
+            VisionBoardPageEntity(
+                board_id=board.id,
+                version=next_version,
+                page_no=p["page_no"],
+                image_path=p["image_path"],
+                thumb_path=p["thumb_path"],
+                width=p["width"],
+                height=p["height"],
+            )
+        )
+
+    for idx, oi in enumerate(old_items):
+        try:
+            bbox = json.loads(oi.bbox_json or "{}")
+        except Exception:
+            bbox = {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}
+        rot_bbox = vision_mod.rotate_bbox_90_cw(bbox)
+        page_meta = pages_by_no.get(oi.page_no) or rendered["pages"][0]
+        crop_rel = f"vision/{year}/v{next_version}/crops/item_{idx + 1}.webp"
+        saved_crop = vision_mod.crop_vision_item(page_meta["image_path"], rot_bbox, crop_rel)
+        session.add(
+            VisionItemEntity(
+                board_id=board.id,
+                version=next_version,
+                page_no=oi.page_no,
+                title=oi.title,
+                description=oi.description,
+                emoji=oi.emoji,
+                category=oi.category,
+                bbox_json=json.dumps(rot_bbox),
+                suggestion_json=oi.suggestion_json,
+                group_key=oi.group_key,
+                linked_goal_id=oi.linked_goal_id,
+                is_achieved=oi.is_achieved,
+                status=oi.status,
+                crop_path=saved_crop,
+            )
+        )
+
+    session.commit()
+    session.refresh(board)
+    return _serialize_vision_board(session, board)
+
+
+@router.post("/vision-boards/{year}/analyze", status_code=202)
+def trigger_vision_board_analysis(
+    year: int,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    board.analysis_status = "running"
+    board.analysis_error = ""
+    board.updated_at = _utc_now()
+    session.add(board)
+    session.commit()
+    background_tasks.add_task(_run_vision_analysis_job, board.id, board.version)
+    return {"status": "running"}
+
+
+@router.delete("/vision-boards/{year}")
+def delete_vision_board(year: int, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    for p in session.exec(select(VisionBoardPageEntity).where(VisionBoardPageEntity.board_id == board.id)).all():
+        session.delete(p)
+    for it in session.exec(select(VisionItemEntity).where(VisionItemEntity.board_id == board.id)).all():
+        session.delete(it)
+    session.delete(board)
+    session.commit()
+    return {"status": "deleted"}
+
+
+class VisionItemCreateRequest(BaseModel):
+    year: int
+    page_no: int = 1
+    title: str
+    description: str = ""
+    emoji: str = "🎯"
+    category: str = "Persönlich"
+    bbox: dict[str, float]
+    linked_goal_id: Optional[str] = None
+
+
+@router.post("/vision-items")
+def create_manual_vision_item(payload: VisionItemCreateRequest, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == payload.year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    page = session.exec(
+        select(VisionBoardPageEntity).where(
+            VisionBoardPageEntity.board_id == board.id,
+            VisionBoardPageEntity.version == board.version,
+            VisionBoardPageEntity.page_no == payload.page_no,
+        )
+    ).first()
+    nb = vision_mod.normalize_bbox(payload.bbox)
+    crop_rel = f"vision/{board.year}/v{board.version}/crops/manual_{int(time.time() * 1000)}.webp"
+    saved_crop = vision_mod.crop_vision_item(page.image_path, nb, crop_rel) if page else ""
+    item = VisionItemEntity(
+        board_id=board.id,
+        version=board.version,
+        page_no=payload.page_no,
+        title=payload.title.strip() or "Vision-Element",
+        description=payload.description.strip(),
+        emoji=(payload.emoji or "🎯")[:8],
+        category=payload.category or "Persönlich",
+        bbox_json=json.dumps(nb),
+        linked_goal_id=payload.linked_goal_id or None,
+        status="accepted" if payload.linked_goal_id else "manual",
+        crop_path=saved_crop,
+    )
+    session.add(item)
+    session.commit()
+    return _serialize_vision_board(session, board)
+
+
+class VisionItemUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    emoji: Optional[str] = None
+    category: Optional[str] = None
+    linked_goal_id: Optional[str] = None
+    is_achieved: Optional[bool] = None
+
+
+@router.patch("/vision-items/{item_id}")
+def update_vision_item(item_id: int, payload: VisionItemUpdateRequest, session: Session = Depends(get_session)):
+    item = session.get(VisionItemEntity, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Element nicht gefunden.")
+    if payload.title is not None:
+        item.title = payload.title.strip() or item.title
+    if payload.description is not None:
+        item.description = payload.description.strip()
+    if payload.emoji is not None:
+        item.emoji = payload.emoji.strip()[:8] or item.emoji
+    if payload.category is not None:
+        item.category = payload.category
+    if "linked_goal_id" in payload.model_fields_set:
+        item.linked_goal_id = payload.linked_goal_id or None
+        if item.linked_goal_id:
+            item.status = "accepted"
+    if payload.is_achieved is not None:
+        item.is_achieved = payload.is_achieved
+    session.add(item)
+    session.commit()
+    board = session.get(VisionBoardEntity, item.board_id)
+    return _serialize_vision_board(session, board)
+
+
+class VisionItemAcceptRequest(BaseModel):
+    mode: str = "create"  # 'create' | 'link'
+    link_goal_id: Optional[str] = None
+    title: Optional[str] = None
+    emoji: Optional[str] = None
+    category: Optional[str] = None
+    kind: str = "count"
+    target_per_week: float = 2.0
+    deadline: Optional[str] = None
+
+
+@router.post("/vision-items/{item_id}/accept")
+def accept_vision_item(item_id: int, payload: VisionItemAcceptRequest, session: Session = Depends(get_session)):
+    item = session.get(VisionItemEntity, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Element nicht gefunden.")
+    board = session.get(VisionBoardEntity, item.board_id)
+    if payload.mode == "link" and payload.link_goal_id:
+        item.linked_goal_id = payload.link_goal_id
+        item.status = "accepted"
+    else:
+        g_title = (payload.title or item.title).strip() or "Neues Ziel"
+        slug = re.sub(r"[^a-z0-9]+", "_", g_title.lower()).strip("_")[:24] or "vision"
+        gid = f"g_{slug}_{int(time.time()) % 10000}"
+        goal = GoalEntity(
+            goal_id=gid,
+            title=g_title,
+            emoji=(payload.emoji or item.emoji or "🎯")[:8],
+            color="#f59e0b",
+            category=payload.category or item.category or "Persönlich",
+            kind=payload.kind if payload.kind in ("hours", "count") else "count",
+            target_per_week=max(0.5, float(payload.target_per_week or 2.0)),
+            deadline=payload.deadline or f"{board.year}-12-31",
+            aliases_json=json.dumps([g_title.lower()], ensure_ascii=False),
+        )
+        session.add(goal)
+        item.linked_goal_id = gid
+        item.status = "accepted"
+    session.add(item)
+    session.commit()
+    return _serialize_vision_board(session, board)
+
+
+class VisionGroupAcceptItem(BaseModel):
+    group_key: str
+    link_goal_id: Optional[str] = None
+    title: str = ""
+    emoji: str = "🎯"
+    category: str = "Persönlich"
+    kind: str = "count"
+    target_per_week: float = 2.0
+
+
+class VisionAcceptAllRequest(BaseModel):
+    groups: list[VisionGroupAcceptItem] = []
+
+
+@router.post("/vision-boards/{year}/accept-all")
+def accept_all_vision_groups(year: int, payload: VisionAcceptAllRequest, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+
+    created_count = 0
+    linked_count = 0
+    for idx, grp in enumerate(payload.groups):
+        if grp.link_goal_id:
+            goal_id = grp.link_goal_id
+            linked_count += 1
+        else:
+            g_title = (grp.title or grp.group_key or "Vision-Ziel").strip()
+            slug = re.sub(r"[^a-z0-9]+", "_", g_title.lower()).strip("_")[:22] or "vision"
+            goal_id = f"g_{slug}_{(int(time.time()) + idx) % 10000}"
+            session.add(
+                GoalEntity(
+                    goal_id=goal_id,
+                    title=g_title,
+                    emoji=(grp.emoji or "🎯")[:8],
+                    color="#f59e0b",
+                    category=grp.category or "Persönlich",
+                    kind=grp.kind if grp.kind in ("hours", "count") else "count",
+                    target_per_week=max(0.5, float(grp.target_per_week or 2.0)),
+                    deadline=f"{board.year}-12-31",
+                    aliases_json=json.dumps([g_title.lower()], ensure_ascii=False),
+                )
+            )
+            created_count += 1
+
+        grp_items = list(
+            session.exec(
+                select(VisionItemEntity).where(
+                    VisionItemEntity.board_id == board.id,
+                    VisionItemEntity.version == board.version,
+                    VisionItemEntity.group_key == grp.group_key,
+                )
+            ).all()
+        )
+        for it in grp_items:
+            it.linked_goal_id = goal_id
+            it.status = "accepted"
+            session.add(it)
+
+    session.commit()
+    return {
+        "created_count": created_count,
+        "linked_count": linked_count,
+        "board": _serialize_vision_board(session, board),
+    }
+
+
+@router.post("/vision-items/{item_id}/dismiss")
+def dismiss_vision_item(item_id: int, session: Session = Depends(get_session)):
+    item = session.get(VisionItemEntity, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Element nicht gefunden.")
+    item.status = "dismissed"
+    session.add(item)
+    session.commit()
+    board = session.get(VisionBoardEntity, item.board_id)
+    return _serialize_vision_board(session, board)

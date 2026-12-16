@@ -8,6 +8,7 @@ import ReviewView from '../views/ReviewView.vue'
 import KanbanView from '../views/KanbanView.vue'
 import ChatView from '../views/ChatView.vue'
 import VaultView from '../views/VaultView.vue'
+import VisionBoardView from '../views/VisionBoardView.vue'
 
 const routes = [
   { path: '/', name: 'Capture', component: CaptureView },
@@ -15,6 +16,7 @@ const routes = [
   { path: '/kanban', name: 'Kanban', component: KanbanView },
   { path: '/wins', name: 'Pinboard', component: PinboardView },
   { path: '/goals', name: 'Goals', component: GoalsView },
+  { path: '/vision', name: 'VisionBoard', component: VisionBoardView },
   { path: '/people', name: 'People', component: PeopleView },
   { path: '/review', name: 'Review', component: ReviewView },
   { path: '/chat', name: 'Chat', component: ChatView },
