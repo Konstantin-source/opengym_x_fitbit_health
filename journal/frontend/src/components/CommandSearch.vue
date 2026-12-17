@@ -186,7 +186,7 @@ onUnmounted(() => {
             @mouseenter="activeIndex = idx"
             @click="selectItem(item)"
             class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition"
-            :class="activeIndex === idx ? 'bg-amber-400/15 text-white' : 'hover:bg-slate-900/80 text-slate-200'"
+            :class="activeIndex === idx ? 'bg-amber-400/20 text-slate-100' : 'hover:bg-slate-900/80 text-slate-200'"
           >
             <span class="text-lg leading-none shrink-0">{{ item.emoji }}</span>
             <div class="min-w-0 flex-1">
