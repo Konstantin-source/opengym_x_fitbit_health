@@ -37,7 +37,7 @@ const navGroups = [
   },
   {
     key: 'ki',
-    label: 'KI & Raum',
+    label: 'KI',
     emoji: '💬',
     activeClass: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35',
     items: [
@@ -174,83 +174,73 @@ onUnmounted(() => {
     class="border-b border-slate-800/70 backdrop-blur-xl sticky top-0 z-40 pt-safe transition-colors duration-200"
     :style="{ backgroundColor: 'var(--pj-header-bg)' }"
   >
-    <div class="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+    <div class="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-15 flex items-center justify-between gap-3">
+      <!-- Left: Minimalist Gradient Circle Logo + Unified Journal | Sport Switcher -->
       <div class="flex items-center gap-2.5 shrink-0">
-        <router-link to="/" class="flex items-center gap-2.5 group shrink-0">
-          <svg width="34" height="34" viewBox="0 0 64 64" fill="none" class="shrink-0 group-hover:scale-105 transition drop-shadow-[0_0_10px_rgba(16,185,129,0.22)]" aria-label="PulseJournal Logo">
+        <router-link to="/" class="flex items-center gap-2 group shrink-0" aria-label="Journal Startseite">
+          <svg width="28" height="28" viewBox="0 0 36 36" fill="none" class="shrink-0 group-hover:scale-105 transition">
             <defs>
-              <linearGradient id="pj-nav-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#162238"/>
-                <stop offset="100%" stop-color="#090f1d"/>
+              <linearGradient id="journal-orb" x1="3" y1="3" x2="33" y2="33" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#d98b5f"/>
+                <stop offset="52%" stop-color="#e4b383"/>
+                <stop offset="100%" stop-color="#6fa389"/>
               </linearGradient>
-              <linearGradient id="pj-nav-rim" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#34d399" stop-opacity="0.6"/>
-                <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.3"/>
-                <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.55"/>
-              </linearGradient>
-              <linearGradient id="pj-nav-pulse" x1="16" y1="32" x2="48" y2="32" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#34d399"/>
-                <stop offset="55%" stop-color="#2dd4bf"/>
-                <stop offset="100%" stop-color="#38bdf8"/>
-              </linearGradient>
+              <radialGradient id="journal-orb-sheen" cx="32%" cy="28%" r="60%">
+                <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+                <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+              </radialGradient>
             </defs>
-            <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#pj-nav-bg)" stroke="url(#pj-nav-rim)" stroke-width="2"/>
-            <path d="M16 5.5H48" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.2" stroke-linecap="round"/>
-            <rect x="14" y="15" width="36" height="34" rx="5.5" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.6"/>
-            <path d="M21 15.5V48.5" stroke="#cbd5e1" stroke-opacity="0.28" stroke-width="1.5"/>
-            <path d="M26 21.5H43" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
-            <path d="M26 42.5H39" stroke="#94a3b8" stroke-opacity="0.35" stroke-width="1.5" stroke-linecap="round"/>
-            <path d="M17 32.5H23.5L27.5 22.5L32.5 41.5L37 28L40 32.5H47" stroke="url(#pj-nav-pulse)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="18" cy="18" r="16" fill="url(#journal-orb)"/>
+            <circle cx="18" cy="18" r="16" fill="url(#journal-orb-sheen)"/>
           </svg>
-          <span class="text-base sm:text-lg font-extrabold tracking-tight text-white">
-            <span class="hidden sm:inline">PulseJournal</span>
-            <span class="sm:hidden">Journal</span>
-          </span>
+          <span class="sm:hidden text-sm font-extrabold tracking-tight text-white whitespace-nowrap">Journal</span>
         </router-link>
 
-        <!-- 1-Click Switcher to PulseGym (Desktop) -->
-        <div class="hidden xl:inline-flex items-center gap-0.5 rounded-xl bg-slate-900/90 border border-slate-800 p-0.5">
-          <span class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
-            PulseJournal
-          </span>
+        <!-- Compact Single-Line App Switcher: Journal | Sport -->
+        <div class="hidden sm:inline-flex items-center gap-0.5 rounded-full bg-slate-900/90 border border-slate-800 p-0.5 shrink-0">
+          <router-link
+            to="/"
+            class="px-3 py-1 rounded-full text-xs font-bold bg-amber-400/20 text-amber-200 whitespace-nowrap"
+          >
+            Journal
+          </router-link>
           <a
             :href="pulsegymUrl"
-            class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition whitespace-nowrap"
-            title="Zu PulseGym wechseln"
+            class="px-3 py-1 rounded-full text-xs font-medium text-slate-400 hover:text-white transition whitespace-nowrap"
+            title="Zu Sport wechseln"
           >
-            PulseGym ⇄
+            Sport
           </a>
         </div>
       </div>
 
-      <!-- Clean Grouped Desktop Nav (5 clear slots + Overview Launcher) -->
-      <nav class="hidden md:flex items-center gap-1.5" @click.stop>
+      <!-- Center: Clean Single-Line Desktop Nav (never wraps) -->
+      <nav class="hidden md:flex items-center gap-1 shrink-0" @click.stop>
         <router-link
           to="/"
-          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
-          :class="route.path === '/' ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0"
+          :class="route.path === '/' ? 'bg-sky-500/15 text-sky-400' : 'text-gray-400 hover:text-white hover:bg-gray-900/70'"
         >
-          🎙️ Heute
+          Heute
         </router-link>
         <router-link
           to="/calendar"
-          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition"
-          :class="route.path === '/calendar' ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+          class="px-3 py-1.5 rounded-xl text-xs font-semibold transition whitespace-nowrap shrink-0"
+          :class="route.path === '/calendar' ? 'bg-emerald-500/15 text-emerald-400' : 'text-gray-400 hover:text-white hover:bg-gray-900/70'"
         >
-          📅 Kalender
+          Kalender
         </router-link>
 
         <!-- Grouped Dropdowns -->
-        <div v-for="grp in navGroups" :key="grp.key" class="relative">
+        <div v-for="grp in navGroups" :key="grp.key" class="relative shrink-0">
           <button
             type="button"
             @click="toggleGroup(grp.key)"
-            class="px-3 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5"
-            :class="isGroupActive(grp) || openGroup === grp.key ? grp.activeClass : 'text-gray-400 hover:text-white hover:bg-gray-900'"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            :class="isGroupActive(grp) || openGroup === grp.key ? grp.activeClass : 'text-gray-400 hover:text-white hover:bg-gray-900/70'"
           >
-            <span>{{ grp.emoji }}</span>
             <span>{{ grp.label }}</span>
-            <span class="text-[10px] opacity-70 transition-transform" :class="openGroup === grp.key ? 'rotate-180' : ''">▾</span>
+            <span class="text-[10px] opacity-65 transition-transform" :class="openGroup === grp.key ? 'rotate-180' : ''">▾</span>
           </button>
 
           <div
@@ -275,61 +265,57 @@ onUnmounted(() => {
             </router-link>
           </div>
         </div>
-
-        <!-- All Features Launcher Button (Desktop) -->
-        <button
-          type="button"
-          @click="showOverviewSheet = true; openGroup = null"
-          class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5"
-          :class="showOverviewSheet ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'"
-          title="Alle Bereiche auf einen Blick"
-        >
-          <span>⊞</span>
-          <span>Übersicht</span>
-        </button>
       </nav>
 
-      <!-- Mobile Quick Action Pills + Background Status + Budget Pill -->
-      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <!-- Right: Compact Single-Line Utility Controls -->
+      <div class="flex items-center gap-1.5 shrink-0">
         <!-- Background Audio Processing / Ready Badge -->
         <router-link
           v-if="audioStatus.active_count > 0"
           to="/"
-          class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 flex items-center gap-1.5 shrink-0"
+          class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
           title="Audio wird im Hintergrund verarbeitet"
         >
           <span class="w-2 h-2 rounded-full bg-indigo-400 animate-ping"></span>
-          <span class="hidden sm:inline">Verarbeite ({{ audioStatus.active_count }})</span>
-          <span class="sm:hidden">⏳{{ audioStatus.active_count }}</span>
+          <span>⏳ {{ audioStatus.active_count }}</span>
         </router-link>
         <router-link
           v-else-if="audioStatus.pending_reviews.length > 0"
           :to="{ path: '/', query: { date: audioStatus.pending_reviews[0].entry_date } }"
-          class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-400/20 border border-amber-400/45 text-amber-200 hover:bg-amber-400/30 transition flex items-center gap-1 shrink-0"
+          class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-400/20 border border-amber-400/45 text-amber-200 hover:bg-amber-400/30 transition flex items-center gap-1 whitespace-nowrap shrink-0"
           title="Verarbeitung fertig – Wins & Co. optional prüfen"
         >
-          <span>✨</span>
-          <span class="hidden sm:inline">{{ audioStatus.pending_reviews.length }} bereit</span>
-          <span class="sm:hidden">{{ audioStatus.pending_reviews.length }}</span>
+          <span>✨ {{ audioStatus.pending_reviews.length }}</span>
         </router-link>
 
-        <!-- 1-Tap Day/Night Theme Switcher (Warm Latte <-> Warm Espresso) -->
+        <!-- Compact Overview Launcher (Desktop) -->
+        <button
+          type="button"
+          @click="showOverviewSheet = true; openGroup = null"
+          class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition whitespace-nowrap shrink-0 min-h-[36px]"
+          :class="showOverviewSheet ? 'bg-amber-400/20 border-amber-400/45 text-amber-200' : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:text-white hover:border-slate-700'"
+          title="Alle Bereiche & Budget auf einen Blick"
+        >
+          <span>⊞</span>
+          <span class="hidden lg:inline">Menü</span>
+        </button>
+
+        <!-- 1-Tap Day/Night Theme Icon Button -->
         <button
           type="button"
           @click="toggleDayNight"
-          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-slate-800 bg-slate-900/90 text-slate-200 hover:border-amber-400/50 transition flex items-center gap-1.5 min-h-[36px] shrink-0"
+          class="w-9 h-9 rounded-xl border border-slate-800 bg-slate-900/90 text-slate-200 hover:border-amber-400/50 transition flex items-center justify-center shrink-0"
           :title="theme === 'latte' ? 'Zu Warm Espresso (Night Mode) wechseln' : 'Zu Warm Latte (Day Mode) wechseln'"
           aria-label="Design-Modus umschalten"
         >
           <span class="text-sm leading-none">{{ theme === 'latte' ? '☀️' : theme === 'espresso' ? '☕' : '🌙' }}</span>
-          <span class="hidden lg:inline">{{ theme === 'latte' ? 'Latte' : theme === 'espresso' ? 'Espresso' : 'Night' }}</span>
         </button>
 
-        <!-- Direct 1-tap Chat & PulseGym Switcher on mobile/tablet -->
+        <!-- Direct 1-tap Chat & Sport Switcher on mobile -->
         <router-link
           to="/chat"
-          class="md:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center justify-center min-h-[36px] min-w-[36px] shrink-0"
-          :class="route.path === '/chat' ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200' : 'border-slate-700 bg-slate-900/90 text-slate-200'"
+          class="md:hidden w-9 h-9 rounded-xl text-xs font-semibold border transition flex items-center justify-center shrink-0"
+          :class="route.path === '/chat' ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200' : 'border-slate-800 bg-slate-900/90 text-slate-200'"
           title="Frag dein Journal"
           aria-label="Chat öffnen"
         >
@@ -337,23 +323,11 @@ onUnmounted(() => {
         </router-link>
         <a
           :href="pulsegymUrl"
-          class="xl:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:text-white transition flex items-center gap-1 min-h-[36px] shrink-0"
-          title="Zu PulseGym wechseln"
-          aria-label="Zu PulseGym wechseln"
+          class="sm:hidden px-2.5 py-1.5 rounded-xl text-[11px] font-bold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 transition flex items-center gap-1 min-h-[36px] whitespace-nowrap shrink-0"
+          title="Zu Sport wechseln"
         >
-          <span>⇄</span>
-          <span class="hidden sm:inline">PulseGym</span>
+          <span>Sport</span>
         </a>
-
-        <router-link
-          v-if="usage"
-          to="/review"
-          class="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-mono border transition tabular-nums shrink-0"
-          :class="usage.status === 'blocked' ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : usage.status === 'warning' ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-gray-900/90 border-gray-800 text-gray-400 hover:text-white'"
-          :title="usage.billing ? `Guthaben frei: ${usage.billing.available_credit_eur.toFixed(2)} € (${usage.billing.source === 'bigquery' ? 'BigQuery' : 'Schätzung'})` : 'Monatliche KI-Kosten'"
-        >
-          <span>{{ usage.total_eur.toFixed(2) }}€ / {{ usage.cap_eur.toFixed(0) }}€</span>
-        </router-link>
       </div>
     </div>
   </header>
@@ -429,7 +403,7 @@ onUnmounted(() => {
         <div class="sheet-handle md:hidden"></div>
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h3 class="text-base font-extrabold text-white">⊞ PulseJournal Übersicht</h3>
+            <h3 class="text-base font-extrabold text-white">⊞ Journal Übersicht</h3>
             <p class="text-xs text-slate-400">Alle Funktionen klar geordnet auf einen Blick</p>
           </div>
           <button
@@ -490,7 +464,7 @@ onUnmounted(() => {
           >
             <span class="text-2xl">🏋️</span>
             <div>
-              <div class="text-xs font-bold">PulseGym ⇄</div>
+              <div class="text-xs font-bold">Sport ⇄</div>
               <div class="text-[11px] text-emerald-300/80">Training, Workouts &amp; Fitbit</div>
             </div>
           </a>

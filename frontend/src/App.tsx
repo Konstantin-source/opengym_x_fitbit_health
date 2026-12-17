@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowLeftRight, Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
+import { Dumbbell, HeartPulse, Home, Mic, RefreshCw, Settings, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { PulseGymLogo } from "./components/PulseGymLogo";
 import type { DashboardOverview, TabKey } from "./types";
@@ -17,6 +17,22 @@ export const App: React.FC = () => {
   const [seeding, setSeeding] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [autoStartMic, setAutoStartMic] = useState<boolean>(false);
+  const [theme, setTheme] = useState<"latte" | "espresso" | "night">(() => {
+    try {
+      const saved = window.localStorage.getItem("pulsejournal_theme");
+      if (saved === "latte" || saved === "espresso" || saved === "night") return saved;
+    } catch {}
+    return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "latte" : "espresso";
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("pulsejournal_theme", theme);
+    } catch {}
+  }, [theme]);
+
+  const toggleDayNight = () => setTheme((t) => (t === "latte" ? "espresso" : "latte"));
 
   const loadData = useCallback(async (rangeDays = days) => {
     try {
@@ -60,29 +76,34 @@ export const App: React.FC = () => {
   const journalUrl = data?.integrations?.journal_url || "/journal/";
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col md:flex-row">
+    <div
+      className="min-h-screen flex flex-col md:flex-row transition-colors duration-200"
+      style={{ backgroundColor: "var(--pj-bg)", color: "var(--pj-text)" }}
+    >
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 bg-[#0c1220] px-4 py-6">
+      <aside
+        className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 border-r border-slate-800/80 px-4 py-6 transition-colors duration-200"
+        style={{ backgroundColor: "var(--pj-surface-elevated)" }}
+      >
         <div className="flex items-center gap-3 px-2 mb-4">
-          <PulseGymLogo size={38} />
+          <PulseGymLogo size={32} />
           <div>
-            <div className="font-bold text-white leading-tight tracking-tight">PulseGym</div>
-            <div className="text-[11px] text-slate-400">OpenGym × Fitbit × AI</div>
+            <div className="font-bold text-white leading-tight tracking-tight text-base">Sport</div>
+            <div className="text-[11px] text-slate-400">Training &amp; Gesundheit</div>
           </div>
         </div>
 
         {/* 1-Click App Switcher */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-900/90 border border-slate-800 p-1 mb-6">
-          <span className="text-center py-1.5 px-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
-            PulseGym
+        <div className="grid grid-cols-2 gap-1 rounded-full bg-slate-900/90 border border-slate-800 p-1 mb-6">
+          <span className="text-center py-1.5 px-2 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 whitespace-nowrap">
+            Sport
           </span>
           <a
             href={journalUrl}
-            className="text-center py-1.5 px-1 rounded-lg text-[11px] font-medium text-slate-400 hover:text-white hover:bg-slate-800/80 transition inline-flex items-center justify-center gap-1 whitespace-nowrap"
-            title="Zu PulseJournal wechseln"
+            className="text-center py-1.5 px-2 rounded-full text-xs font-medium text-slate-400 hover:text-white transition inline-flex items-center justify-center gap-1 whitespace-nowrap"
+            title="Zu Journal wechseln"
           >
-            <span>PulseJournal</span>
-            <ArrowLeftRight className="w-3 h-3 shrink-0" />
+            <span>Journal</span>
           </a>
         </div>
 
@@ -115,26 +136,37 @@ export const App: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 md:pl-64 flex flex-col min-h-screen pb-24 md:pb-8">
         {/* Top Mobile/Desktop Bar */}
-        <header className="sticky top-0 z-20 backdrop-blur-xl bg-[#090d16]/85 border-b border-slate-800/70 px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+        <header
+          className="sticky top-0 z-20 backdrop-blur-xl border-b border-slate-800/70 px-3.5 sm:px-6 h-14 sm:h-15 flex items-center justify-between gap-2 transition-colors duration-200"
+          style={{ backgroundColor: "var(--pj-header-bg)" }}
+        >
           <div className="flex items-center gap-2.5 md:hidden">
-            <PulseGymLogo size={32} />
-            <span className="text-base font-extrabold text-white tracking-tight">PulseGym</span>
+            <PulseGymLogo size={28} />
+            <span className="text-base font-extrabold text-white tracking-tight">Sport</span>
           </div>
-          <div className="hidden md:block text-sm font-medium text-slate-300">
+          <div className="hidden md:block text-sm font-semibold text-slate-300">
             {navItems.find((n) => n.key === tab)?.label}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <a
               href={journalUrl}
-              className="md:hidden inline-flex items-center gap-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1.5 min-h-[36px] text-[11px] font-semibold text-emerald-300 hover:text-white transition"
-              title="Zu PulseJournal wechseln"
+              className="md:hidden inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-400/35 px-3 py-1.5 min-h-[36px] text-xs font-bold text-amber-200 transition whitespace-nowrap"
+              title="Zu Journal wechseln"
             >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>PulseJournal</span>
+              <span>Journal</span>
             </a>
+            <button
+              type="button"
+              onClick={toggleDayNight}
+              className="w-9 h-9 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-200 hover:border-amber-400/50 flex items-center justify-center cursor-pointer transition"
+              title={theme === "latte" ? "Zu Warm Espresso (Night) wechseln" : "Zu Warm Latte (Day) wechseln"}
+              aria-label="Design-Modus umschalten"
+            >
+              <span className="text-sm leading-none">{theme === "latte" ? "☀️" : theme === "espresso" ? "☕" : "🌙"}</span>
+            </button>
             {data?.readiness.score !== null && data?.readiness.score !== undefined && (
-              <span className="hidden md:inline-flex rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums">
+              <span className="hidden md:inline-flex rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-xs font-semibold text-emerald-300 tabular-nums whitespace-nowrap">
                 Readiness {data.readiness.score}
               </span>
             )}
@@ -163,7 +195,7 @@ export const App: React.FC = () => {
         <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
           {loading && !data ? (
             <div className="h-64 flex items-center justify-center text-sm text-slate-400">
-              Lade PulseGym Dashboard...
+              Lade Sport Dashboard...
             </div>
           ) : error && !data ? (
             <div className="glass-card rounded-2xl p-6 text-center space-y-3">
