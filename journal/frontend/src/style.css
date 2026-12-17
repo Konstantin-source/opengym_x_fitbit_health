@@ -83,30 +83,57 @@
   --color-slate-100: #2d241e;
 
   /* Rich, legible warm-tinted accent text tokens on light paper backgrounds */
+  --color-amber-50: #6b3b0f;
+  --color-amber-100: #784312;
   --color-amber-200: #8a5018;
   --color-amber-300: #9a5b1e;
+  --color-emerald-50: #114735;
+  --color-emerald-100: #14533e;
   --color-emerald-200: #1b654c;
   --color-emerald-300: #1f7356;
   --color-emerald-400: #1d7a5b;
+  --color-teal-50: #0f4745;
+  --color-teal-100: #135452;
+  --color-teal-200: #176663;
+  --color-teal-300: #1b7470;
+  --color-teal-400: #1d7d78;
+  --color-sky-50: #103f5e;
+  --color-sky-100: #144b6e;
   --color-sky-200: #1b5c85;
   --color-sky-300: #1e6996;
   --color-sky-400: #1d6fa3;
+  --color-violet-50: #44226e;
+  --color-violet-100: #512b80;
   --color-violet-200: #653b99;
   --color-violet-300: #7043a8;
+  --color-pink-50: #731a40;
+  --color-pink-100: #83214a;
   --color-pink-200: #9c2f5b;
   --color-pink-300: #a83664;
   --color-pink-400: #b03a6a;
+  --color-cyan-50: #0d434d;
+  --color-cyan-100: #11505c;
   --color-cyan-200: #156270;
   --color-cyan-300: #187080;
   --color-cyan-400: #19788a;
+  --color-indigo-50: #2b2969;
+  --color-indigo-100: #34327a;
   --color-indigo-200: #434190;
   --color-indigo-300: #4c4aa3;
   --color-indigo-400: #5250b0;
+  --color-rose-50: #76162a;
+  --color-rose-100: #881d32;
   --color-rose-200: #9b2c3f;
   --color-rose-300: #aa3247;
   --color-rose-400: #b5364c;
+  --color-orange-50: #70300d;
+  --color-orange-100: #823911;
   --color-orange-200: #9a4719;
   --color-orange-300: #ab501d;
+  --color-yellow-50: #66420b;
+  --color-yellow-100: #754e0f;
+  --color-yellow-200: #875b14;
+  --color-yellow-300: #966617;
 }
 
 @layer base {
@@ -129,7 +156,7 @@
   }
 }
 
-/* Readable espresso typography in Warm Latte while keeping crisp white text on solid accent buttons */
+/* Readable espresso typography in Warm Latte while keeping crisp white text ONLY on solid saturated buttons/dark overlays */
 :root[data-theme="latte"] .text-white {
   color: #2d241e;
 }
@@ -139,12 +166,14 @@
 :root[data-theme="latte"] :is(
   .bg-sky-500, .bg-pink-500, .bg-violet-500, .bg-emerald-500,
   .bg-rose-500, .bg-indigo-500, .bg-cyan-500, .bg-amber-500,
-  .bg-gradient-to-r, .bg-gradient-to-br, [class*="bg-black"]
+  .from-violet-500.to-cyan-500, .from-sky-500.to-indigo-500,
+  [class*="bg-black"]
 ).text-white,
 :root[data-theme="latte"] :is(
   .bg-sky-500, .bg-pink-500, .bg-violet-500, .bg-emerald-500,
   .bg-rose-500, .bg-indigo-500, .bg-cyan-500, .bg-amber-500,
-  .bg-gradient-to-r, .bg-gradient-to-br, [class*="bg-black"]
+  .from-violet-500.to-cyan-500, .from-sky-500.to-indigo-500,
+  [class*="bg-black"]
 ) .text-white {
   color: #fffdf9;
 }

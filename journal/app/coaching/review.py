@@ -135,13 +135,15 @@ def get_or_generate_week_review(
         )
     ).first()
 
-    ai_section: dict[str, Any]
-    cache_hit = False
+    week_end_dt = date.fromisoformat(week_days[-1])
+    is_active_week = date.today() <= week_end_dt
 
-    if cached and not force_refresh and cached.data_hash == current_hash:
-        ai_section = json.loads(cached.content_json)
-        cache_hit = True
-    elif not entries:
+    ai_section: Optional[dict[str, Any]] = None
+    cache_hit = False
+    ai_pending = False
+    needs_refresh = False
+
+    if not entries:
         ai_section = {
             "reflection_paragraphs": [f"Für {target_week} liegen noch keine bestätigten Tagebucheinträge vor."],
             "highlight": "Sobald du deinen ersten Tag einsprichst, erscheint hier dein persönlicher Wochenkompass.",
@@ -149,6 +151,17 @@ def get_or_generate_week_review(
             "impulses": ["Sprich heute Abend kurz 1–2 Minuten über deinen Tag ein."],
             "question": "Worauf freust du dich diese Woche am meisten?",
         }
+    elif is_active_week and not force_refresh:
+        # Active/ongoing week: never auto-spend Gemini on page visit; show cache if available or wait for explicit button press
+        if cached:
+            ai_section = json.loads(cached.content_json)
+            cache_hit = True
+            needs_refresh = cached.data_hash != current_hash
+        else:
+            ai_pending = True
+    elif cached and not force_refresh and cached.data_hash == current_hash:
+        ai_section = json.loads(cached.content_json)
+        cache_hit = True
     else:
         ai_section = _generate_week_ai(target_week, entries, top_people, goals_prog["goals"], wins, session, training=training)
         if cached:
@@ -178,6 +191,9 @@ def get_or_generate_week_review(
         "training": training,
         "ai": ai_section,
         "cached": cache_hit,
+        "is_active_week": is_active_week,
+        "ai_pending": ai_pending,
+        "needs_refresh": needs_refresh,
     }
 
 

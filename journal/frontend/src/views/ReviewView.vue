@@ -345,32 +345,78 @@ onMounted(() => {
 
       <!-- AI Compass -->
       <div class="bg-gray-900 border border-gray-800 rounded-3xl p-4 sm:p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-base font-extrabold text-white">🧭 Wochenkompass</h2>
-          <span class="text-[10px] font-mono text-gray-500">{{ weekReview.cached ? 'Aus Cache (0 €)' : 'Frisch erstellt' }}</span>
-        </div>
-        <div class="space-y-3 text-sm text-gray-200 leading-relaxed">
-          <p v-for="(p, idx) in weekReview.ai.reflection_paragraphs" :key="idx">{{ p }}</p>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
-          <div class="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25">
-            <span class="font-bold text-emerald-300 block mb-1">✨ Lichtblick</span>
-            <p class="text-gray-200">{{ weekReview.ai.highlight }}</p>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 class="text-base font-extrabold text-white">🧭 Wochenkompass</h2>
+            <span
+              v-if="weekReview.is_active_week"
+              class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 border border-sky-500/30 text-sky-300"
+            >
+              Aktive Woche
+            </span>
           </div>
-          <div class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25">
-            <span class="font-bold text-amber-300 block mb-1">⚖️ Spannungsfeld</span>
-            <p class="text-gray-200">{{ weekReview.ai.tension }}</p>
+          <span v-if="!weekReview.ai_pending" class="text-[10px] font-mono text-gray-500">
+            {{ weekReview.cached ? (weekReview.needs_refresh ? 'Aus Cache · neue Einträge vorhanden' : 'Aus Cache (0 €)') : 'Frisch erstellt' }}
+          </span>
+        </div>
+
+        <!-- Active week without manual analysis yet -->
+        <div v-if="weekReview.ai_pending || !weekReview.ai" class="p-4 sm:p-5 rounded-2xl bg-gray-950/70 border border-dashed border-gray-800 text-center space-y-3">
+          <div class="text-2xl">🧭</div>
+          <div class="space-y-1">
+            <p class="text-sm font-bold text-white">Die Woche läuft noch</p>
+            <p class="text-xs text-gray-400 max-w-md mx-auto">
+              Dein KI-Wochenkompass wird automatisch am Ende der Woche erstellt, sobald sie abgeschlossen ist. Wenn du schon jetzt einen Zwischenstand möchtest, starte die Analyse einfach manuell.
+            </p>
           </div>
+          <button
+            type="button"
+            @click="loadWeek(true)"
+            :disabled="isRefreshing || weekLoading"
+            class="px-4 py-2.5 rounded-2xl bg-sky-500 text-white text-xs font-extrabold min-h-[42px] disabled:opacity-50"
+          >
+            {{ isRefreshing ? '⏳ Analysiere…' : '✨ Jetzt analysieren' }}
+          </button>
         </div>
-        <div class="space-y-1.5 pt-2">
-          <span class="text-xs font-bold uppercase tracking-wider text-sky-300">Impulse für nächste Woche</span>
-          <ul class="space-y-1 text-xs text-gray-300 list-disc pl-5">
-            <li v-for="imp in weekReview.ai.impulses" :key="imp">{{ imp }}</li>
-          </ul>
-        </div>
-        <div class="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs text-indigo-200">
-          💭 <b>Frage an dich:</b> {{ weekReview.ai.question }}
-        </div>
+
+        <template v-else>
+          <div
+            v-if="weekReview.is_active_week && weekReview.needs_refresh"
+            class="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span class="text-amber-200">Seit der letzten Analyse kamen neue Einträge hinzu.</span>
+            <button
+              type="button"
+              @click="loadWeek(true)"
+              :disabled="isRefreshing || weekLoading"
+              class="px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-200 font-bold"
+            >
+              {{ isRefreshing ? 'Analysiere…' : '🔄 Aktualisieren' }}
+            </button>
+          </div>
+          <div class="space-y-3 text-sm text-gray-200 leading-relaxed">
+            <p v-for="(p, idx) in weekReview.ai.reflection_paragraphs" :key="idx">{{ p }}</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
+            <div class="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25">
+              <span class="font-bold text-emerald-300 block mb-1">✨ Lichtblick</span>
+              <p class="text-gray-200">{{ weekReview.ai.highlight }}</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25">
+              <span class="font-bold text-amber-300 block mb-1">⚖️ Spannungsfeld</span>
+              <p class="text-gray-200">{{ weekReview.ai.tension }}</p>
+            </div>
+          </div>
+          <div class="space-y-1.5 pt-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-sky-300">Impulse für nächste Woche</span>
+            <ul class="space-y-1 text-xs text-gray-300 list-disc pl-5">
+              <li v-for="imp in weekReview.ai.impulses" :key="imp">{{ imp }}</li>
+            </ul>
+          </div>
+          <div class="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 text-xs text-indigo-200">
+            💭 <b>Frage an dich:</b> {{ weekReview.ai.question }}
+          </div>
+        </template>
       </div>
       </template>
     </div>
