@@ -76,6 +76,13 @@
   --color-rose-300: #aa3247;
   --color-indigo-200: #434190;
   --color-indigo-300: #4c4aa3;
+
+  --color-amber-950: #fdf3dc;
+  --color-emerald-950: #e5f5ec;
+  --color-sky-950: #e6f2fa;
+  --color-rose-950: #fbe9ee;
+  --color-violet-950: #f1eafb;
+  --color-cyan-950: #e4f4f7;
 }
 
 @layer base {
@@ -95,10 +102,13 @@
 :root[data-theme="latte"] .hover\:text-white:hover {
   color: #1f1712;
 }
+:root[data-theme="latte"] .text-gray-950,
+:root[data-theme="latte"] .text-slate-950 {
+  color: #1f1712;
+}
 :root[data-theme="latte"] :is(
   .bg-sky-500, .bg-pink-500, .bg-violet-500, .bg-emerald-500,
-  .bg-rose-500, .bg-indigo-500, .bg-cyan-500, .bg-amber-500,
-  [class*="bg-black"]
+  .bg-rose-500, .bg-indigo-500, .bg-cyan-500, .bg-amber-500
 ).text-white {
   color: #fffdf9;
 }

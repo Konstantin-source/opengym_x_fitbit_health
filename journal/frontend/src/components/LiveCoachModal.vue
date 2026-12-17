@@ -234,7 +234,10 @@ onUnmounted(() => {
 
 <template>
   <div class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 sheet-fade" @click.self="closeModal">
-    <div class="bg-[#0c1220] border border-slate-800 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 pb-sheet-safe space-y-4 max-h-[90vh] flex flex-col sheet-up">
+    <div
+      class="border border-slate-800 w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 pb-sheet-safe space-y-4 max-h-[90vh] flex flex-col sheet-up"
+      style="background-color: var(--pj-surface-elevated)"
+    >
       <div class="sheet-handle sm:hidden"></div>
 
       <div class="flex items-center justify-between gap-2">

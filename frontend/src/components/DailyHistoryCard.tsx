@@ -57,7 +57,10 @@ const CustomTooltip: React.FC<{ active?: boolean; payload?: any[] }> = ({ active
       : " (±0)";
 
   return (
-    <div className="rounded-xl bg-[#0f172a]/95 border border-slate-700 px-3 py-2 text-xs shadow-xl space-y-0.5">
+    <div
+      className="rounded-xl border border-slate-700 px-3 py-2 text-xs shadow-xl space-y-0.5"
+      style={{ backgroundColor: "var(--pj-surface-elevated)" }}
+    >
       <div className="font-semibold text-white">
         {day.weekday}, {day.short_date}
       </div>

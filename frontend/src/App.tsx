@@ -236,7 +236,10 @@ export const App: React.FC = () => {
 
       {/* Floating Glass Mobile Bottom Dock (matched to PulseJournal) */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 safe-pb px-2.5 pt-1 pointer-events-none">
-        <div className="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 bg-[#0c1220]/95 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.55)]">
+        <div
+          className="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.35)]"
+          style={{ backgroundColor: "var(--pj-surface-elevated)" }}
+        >
           <button
             onClick={() => setTab("today")}
             className={`flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95 cursor-pointer ${
