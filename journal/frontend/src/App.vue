@@ -1,12 +1,19 @@
 <script setup>
 import Navbar from './components/Navbar.vue'
+import { useTheme } from './composables/useTheme'
+
+useTheme()
 </script>
 
 <template>
-  <div class="min-h-[100dvh] bg-[#090d16] text-slate-100 flex flex-col font-sans relative">
-    <!-- Subtle ambient top aura (matched to PulseGym) -->
+  <div
+    class="min-h-[100dvh] flex flex-col font-sans relative transition-colors duration-200"
+    :style="{ backgroundColor: 'var(--pj-bg)', color: 'var(--pj-text)' }"
+  >
+    <!-- Subtle ambient top aura (theme-aware) -->
     <div
-      class="pointer-events-none fixed inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.09),_rgba(6,182,212,0.04)_45%,_transparent_75%)] z-0"
+      class="pointer-events-none fixed inset-x-0 top-0 h-80 z-0"
+      :style="{ backgroundImage: 'var(--pj-aura)' }"
     ></div>
 
     <Navbar />

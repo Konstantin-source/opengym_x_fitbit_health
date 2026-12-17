@@ -1,8 +1,10 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useTheme } from '../composables/useTheme'
 
 const route = useRoute()
+const { theme, themes, setTheme, toggleDayNight } = useTheme()
 const usage = ref(null)
 const pulsegymUrl = ref('/')
 const audioStatus = ref({ active_count: 0, error_count: 0, pending_reviews: [] })
@@ -167,8 +169,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- Top Frosted Header (matched to PulseGym) -->
-  <header class="border-b border-slate-800/70 bg-[#090d16]/85 backdrop-blur-xl sticky top-0 z-40 pt-safe">
+  <!-- Top Frosted Header (theme-aware) -->
+  <header
+    class="border-b border-slate-800/70 backdrop-blur-xl sticky top-0 z-40 pt-safe transition-colors duration-200"
+    :style="{ backgroundColor: 'var(--pj-header-bg)' }"
+  >
     <div class="max-w-6xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5 shrink-0">
         <router-link to="/" class="flex items-center gap-2.5 group shrink-0">
@@ -250,7 +255,8 @@ onUnmounted(() => {
 
           <div
             v-if="openGroup === grp.key"
-            class="absolute left-0 top-full mt-2 w-64 rounded-2xl bg-[#0c1220]/98 border border-slate-800 shadow-2xl p-1.5 space-y-1 z-50 backdrop-blur-xl"
+            class="absolute left-0 top-full mt-2 w-64 rounded-2xl border border-slate-800 shadow-2xl p-1.5 space-y-1 z-50 backdrop-blur-xl"
+            :style="{ backgroundColor: 'var(--pj-surface-elevated)' }"
           >
             <router-link
               v-for="item in grp.items"
@@ -307,6 +313,18 @@ onUnmounted(() => {
           <span class="sm:hidden">{{ audioStatus.pending_reviews.length }}</span>
         </router-link>
 
+        <!-- 1-Tap Day/Night Theme Switcher (Warm Latte <-> Warm Espresso) -->
+        <button
+          type="button"
+          @click="toggleDayNight"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-slate-800 bg-slate-900/90 text-slate-200 hover:border-amber-400/50 transition flex items-center gap-1.5 min-h-[36px] shrink-0"
+          :title="theme === 'latte' ? 'Zu Warm Espresso (Night Mode) wechseln' : 'Zu Warm Latte (Day Mode) wechseln'"
+          aria-label="Design-Modus umschalten"
+        >
+          <span class="text-sm leading-none">{{ theme === 'latte' ? '☀️' : theme === 'espresso' ? '☕' : '🌙' }}</span>
+          <span class="hidden lg:inline">{{ theme === 'latte' ? 'Latte' : theme === 'espresso' ? 'Espresso' : 'Night' }}</span>
+        </button>
+
         <!-- Direct 1-tap Chat & PulseGym Switcher on mobile/tablet -->
         <router-link
           to="/chat"
@@ -342,7 +360,10 @@ onUnmounted(() => {
 
   <!-- Floating Glass Mobile Bottom Dock -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe px-2.5 pt-1 pointer-events-none">
-    <div class="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 bg-[#0c1220]/95 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.55)]">
+    <div
+      class="pointer-events-auto grid grid-cols-5 items-center h-16 max-w-md mx-auto px-1.5 backdrop-blur-xl border border-slate-800/80 rounded-3xl shadow-[0_-8px_32px_rgba(0,0,0,0.35)]"
+      :style="{ backgroundColor: 'var(--pj-dock-bg)' }"
+    >
       <router-link
         to="/calendar"
         class="flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[44px] rounded-2xl text-[10px] font-semibold transition active:scale-95"
@@ -401,7 +422,10 @@ onUnmounted(() => {
       class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4 sheet-fade"
       @click.self="showOverviewSheet = false"
     >
-      <div class="w-full md:max-w-2xl bg-[#0c1220] border-t md:border border-slate-800 rounded-t-3xl md:rounded-3xl p-5 sm:p-6 pb-sheet-safe max-h-[88dvh] overflow-y-auto overscroll-contain space-y-5 sheet-up shadow-2xl">
+      <div
+        class="w-full md:max-w-2xl border-t md:border border-slate-800 rounded-t-3xl md:rounded-3xl p-5 sm:p-6 pb-sheet-safe max-h-[88dvh] overflow-y-auto overscroll-contain space-y-5 sheet-up shadow-2xl"
+        :style="{ backgroundColor: 'var(--pj-surface-elevated)' }"
+      >
         <div class="sheet-handle md:hidden"></div>
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -435,6 +459,27 @@ onUnmounted(() => {
                 </div>
               </router-link>
             </div>
+          </div>
+        </div>
+
+        <!-- Theme Switcher inside Overview -->
+        <div class="space-y-2 pt-2 border-t border-slate-800/80">
+          <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-1">Design &amp; Farben</h4>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              v-for="t in themes"
+              :key="t.id"
+              type="button"
+              @click="setTheme(t.id)"
+              class="p-2.5 rounded-2xl border text-left transition flex flex-col gap-0.5 active:scale-[0.98]"
+              :class="theme === t.id ? 'bg-amber-400/15 border-amber-400/50 text-amber-200' : 'bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200'"
+            >
+              <div class="flex items-center gap-1.5 text-xs font-bold">
+                <span>{{ t.emoji }}</span>
+                <span>{{ t.short }}</span>
+              </div>
+              <span class="text-[10px] text-slate-400 leading-tight">{{ t.desc }}</span>
+            </button>
           </div>
         </div>
 
