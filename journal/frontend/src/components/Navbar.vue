@@ -2,9 +2,11 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useTheme } from '../composables/useTheme'
+import CommandSearch from './CommandSearch.vue'
 
 const route = useRoute()
 const { theme, themes, setTheme, toggleDayNight } = useTheme()
+const showSearch = ref(false)
 const usage = ref(null)
 const pulsegymUrl = ref('/')
 const audioStatus = ref({ active_count: 0, error_count: 0, pending_reviews: [] })
@@ -288,6 +290,18 @@ onUnmounted(() => {
           <span>✨ {{ audioStatus.pending_reviews.length }}</span>
         </router-link>
 
+        <!-- Compact Quick Search Trigger (Ctrl+K / Cmd+K) -->
+        <button
+          type="button"
+          @click="showSearch = true; openGroup = null"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-slate-800 bg-slate-900/85 text-slate-300 hover:text-white hover:border-amber-400/50 transition whitespace-nowrap shrink-0 min-h-[36px]"
+          title="Schnellsuche (Strg+K)"
+          aria-label="Schnellsuche öffnen"
+        >
+          <span>🔍</span>
+          <kbd class="hidden lg:inline-block text-[10px] font-mono text-slate-400 px-1 py-0.5 rounded bg-slate-950/70 border border-slate-800">Strg K</kbd>
+        </button>
+
         <!-- Compact Overview Launcher (Desktop) -->
         <button
           type="button"
@@ -492,4 +506,7 @@ onUnmounted(() => {
       </div>
     </div>
   </Teleport>
+
+  <!-- Global Mini Search / Command Palette (Strg+K / Cmd+K) -->
+  <CommandSearch v-model:open="showSearch" :sport-url="pulsegymUrl" />
 </template>

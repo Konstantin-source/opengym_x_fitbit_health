@@ -2503,6 +2503,107 @@ def serve_media(rel_path: str):
     return FileResponse(target)
 
 
+@router.get("/search")
+def global_quick_search(q: str = "", limit: int = 5, session: Session = Depends(get_session)):
+    """Fast local SQLite search across entries, kanban cards, people, goals, and wins (excludes PIN-protected vault)."""
+    term = (q or "").strip().lower()
+    if len(term) < 2:
+        return {"query": q, "results": []}
+    cap = max(1, min(10, int(limit or 5)))
+    results: list[dict[str, Any]] = []
+
+    # 1. Diary entries
+    entries = list(session.exec(select(EntryEntity).where(EntryEntity.status == "confirmed")).all())
+    entries.sort(key=lambda e: e.entry_date, reverse=True)
+    e_hits = 0
+    for e in entries:
+        hay = f"{e.title or ''} {e.prose or ''} {e.entry_date or ''}".lower()
+        if term in hay:
+            snippet = (e.prose or "").strip().replace("\n", " ")[:90]
+            results.append({
+                "type": "entry",
+                "emoji": "📅",
+                "title": e.title or e.entry_date,
+                "subtitle": f"{e.entry_date} · {snippet}" if snippet else e.entry_date,
+                "to": {"path": "/", "query": {"date": e.entry_date}},
+            })
+            e_hits += 1
+            if e_hits >= cap:
+                break
+
+    # 2. Kanban cards
+    cards = list(session.exec(select(KanbanCardEntity)).all())
+    c_hits = 0
+    for c in cards:
+        hay = f"{c.title or ''} {c.description or ''}".lower()
+        if term in hay:
+            status_label = {"todo": "Todo", "in_progress": "In Arbeit", "done": "Erledigt"}.get(c.status, c.status)
+            results.append({
+                "type": "kanban",
+                "emoji": "🗂️",
+                "title": c.title,
+                "subtitle": f"Kanban · {status_label}",
+                "to": "/kanban",
+            })
+            c_hits += 1
+            if c_hits >= cap:
+                break
+
+    # 3. People
+    people = list(session.exec(select(PersonEntity)).all())
+    p_hits = 0
+    for p in people:
+        hay = f"{p.name or ''} {p.aliases_json or ''} {p.notes or ''} {p.circle or ''}".lower()
+        if term in hay:
+            results.append({
+                "type": "person",
+                "emoji": "👤",
+                "title": p.name,
+                "subtitle": p.circle or "Mensch",
+                "to": "/people",
+            })
+            p_hits += 1
+            if p_hits >= cap:
+                break
+
+    # 4. Goals
+    goals = list(session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all())
+    g_hits = 0
+    for g in goals:
+        hay = f"{g.title or ''} {g.category or ''} {g.aliases_json or ''}".lower()
+        if term in hay:
+            results.append({
+                "type": "goal",
+                "emoji": g.emoji or "🎯",
+                "title": g.title,
+                "subtitle": f"Ziel · {g.category}",
+                "to": "/goals",
+            })
+            g_hits += 1
+            if g_hits >= cap:
+                break
+
+    # 5. Wins
+    wins = list(session.exec(select(WinEntity).where(WinEntity.pinned == True)).all())
+    wins.sort(key=lambda w: w.win_date or "", reverse=True)
+    w_hits = 0
+    for w in wins:
+        hay = f"{w.title or ''} {w.quote or ''} {w.description or ''}".lower()
+        if term in hay:
+            results.append({
+                "type": "win",
+                "emoji": w.emoji or "🏆",
+                "title": w.title,
+                "subtitle": f"Pinnwand · {w.win_date}",
+                "to": "/wins",
+            })
+            w_hits += 1
+            if w_hits >= cap:
+                break
+
+    return {"query": q, "results": results}
+
+
 # --- 6. Review, Insights & Usage ---
 
 @router.get("/review/week")
