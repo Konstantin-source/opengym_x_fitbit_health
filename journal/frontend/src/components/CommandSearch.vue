@@ -25,6 +25,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(n
 const staticItems = computed(() => [
   { type: 'nav', emoji: '🎙️', title: 'Heute / Einsprechen', subtitle: 'Tageseintrag per Sprache oder Text', keywords: 'heute capture tagebuch aufnahme sprechen', to: '/' },
   { type: 'nav', emoji: '📅', title: 'Kalender', subtitle: 'Alle Tage, Stimmung & Workouts', keywords: 'kalender verlauf tage monat', to: '/calendar' },
+  { type: 'nav', emoji: '📝', title: 'Notizen & Gedanken', subtitle: 'Freies Notizbuch für Ideen & Scratchpad', keywords: 'notizen gedanken ideen notes scratchpad aufschreiben', to: '/notes' },
   { type: 'nav', emoji: '🗂️', title: 'Kanban-Board', subtitle: 'Aufgaben, Zeiten & Kategorien', keywords: 'kanban board todos aufgaben tasks', to: '/kanban' },
   { type: 'nav', emoji: '🎯', title: 'Ziele', subtitle: 'Wochenziele & 30-Tage-Fokus-Balance', keywords: 'ziele goals fokus fortschritt', to: '/goals' },
   { type: 'nav', emoji: '🌟', title: 'Vision Board', subtitle: 'Jahres-Vision als PDF/Bild & KI-Analyse', keywords: 'vision board jahresvision ziele', to: '/vision' },
@@ -194,7 +195,7 @@ onUnmounted(() => {
               <div class="text-[11px] text-slate-400 truncate">{{ item.subtitle }}</div>
             </div>
             <span class="text-[10px] font-mono text-slate-500 uppercase shrink-0">
-              {{ item.type === 'nav' ? 'Bereich' : item.type === 'entry' ? 'Tag' : item.type === 'kanban' ? 'Todo' : item.type === 'person' ? 'Person' : item.type === 'goal' ? 'Ziel' : item.type === 'win' ? 'Win' : '' }}
+              {{ item.type === 'nav' ? 'Bereich' : item.type === 'entry' ? 'Tag' : item.type === 'note' ? 'Notiz' : item.type === 'kanban' ? 'Todo' : item.type === 'person' ? 'Person' : item.type === 'goal' ? 'Ziel' : item.type === 'win' ? 'Win' : '' }}
             </span>
           </button>
         </div>

@@ -33,6 +33,7 @@ const navGroups = [
     activeClass: 'bg-amber-500/15 text-amber-300 border border-amber-500/35',
     items: [
       { to: '/wins', emoji: '📌', title: 'Pinnwand', desc: 'Erfolge, Fotos & interaktives Board', accent: 'text-amber-300' },
+      { to: '/notes', emoji: '📝', title: 'Notizen', desc: 'Freie Gedanken, Ideen & Scratchpad', accent: 'text-amber-300' },
       { to: '/people', emoji: '👥', title: 'Menschen', desc: 'Kontakte, Netzwerk & Reconnect-Radar', accent: 'text-pink-300' },
       { to: '/review', emoji: '📖', title: 'Rückblick', desc: 'Wochen- & Monats-Reflexion', accent: 'text-cyan-300' },
     ],
@@ -55,6 +56,7 @@ const launcherSections = [
     items: [
       { to: '/', emoji: '🎙️', title: 'Einsprechen', desc: 'Tageseintrag per Sprache oder Text', activeBg: 'bg-sky-500/15 border-sky-400/40 text-sky-200' },
       { to: '/calendar', emoji: '📅', title: 'Kalender', desc: 'Alle Tage, Stimmung & Workouts', activeBg: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200' },
+      { to: '/notes', emoji: '📝', title: 'Notizen', desc: 'Freie Gedanken & Ideen jederzeit parat', activeBg: 'bg-amber-400/15 border-amber-400/40 text-amber-200' },
     ],
   },
   {
@@ -90,7 +92,7 @@ function toggleGroup(key) {
   openGroup.value = openGroup.value === key ? null : key
 }
 
-const isMoreActive = computed(() => ['/wins', '/vision', '/people', '/review', '/chat', '/vault'].includes(route.path))
+const isMoreActive = computed(() => ['/wins', '/notes', '/vision', '/people', '/review', '/chat', '/vault'].includes(route.path))
 
 watch(
   () => route.path,

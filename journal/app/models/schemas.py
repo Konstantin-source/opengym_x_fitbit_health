@@ -268,3 +268,14 @@ class VisionItemEntity(SQLModel, table=True):
     status: str = SField(default="pending", index=True)  # 'pending' | 'accepted' | 'dismissed' | 'manual' | 'superseded'
     crop_path: str = ""
     created_at: datetime = SField(default_factory=utc_now)
+
+
+class NoteEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    title: str = ""
+    content: str = ""
+    tags_json: str = "[]"
+    color: str = "default"  # 'default' | 'amber' | 'emerald' | 'sky' | 'rose' | 'violet'
+    is_pinned: bool = False
+    created_at: datetime = SField(default_factory=utc_now)
+    updated_at: datetime = SField(default_factory=utc_now)

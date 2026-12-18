@@ -9,11 +9,13 @@ import KanbanView from '../views/KanbanView.vue'
 import ChatView from '../views/ChatView.vue'
 import VaultView from '../views/VaultView.vue'
 import VisionBoardView from '../views/VisionBoardView.vue'
+import NotesView from '../views/NotesView.vue'
 
 const routes = [
   { path: '/', name: 'Capture', component: CaptureView },
   { path: '/calendar', name: 'Calendar', component: CalendarView },
   { path: '/kanban', name: 'Kanban', component: KanbanView },
+  { path: '/notes', name: 'Notes', component: NotesView },
   { path: '/wins', name: 'Pinboard', component: PinboardView },
   { path: '/goals', name: 'Goals', component: GoalsView },
   { path: '/vision', name: 'VisionBoard', component: VisionBoardView },

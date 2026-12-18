@@ -47,6 +47,7 @@ from app.models.schemas import (
     KanbanCardEntity,
     KanbanLabelEntity,
     KanbanSettingsEntity,
+    NoteEntity,
     PersonEntity,
     PersonRelationEntity,
     VisionBoardEntity,
@@ -2673,6 +2674,25 @@ def global_quick_search(q: str = "", limit: int = 5, session: Session = Depends(
             if w_hits >= cap:
                 break
 
+    # 6. Notes
+    notes = list(session.exec(select(NoteEntity)).all())
+    notes.sort(key=lambda n: (not n.is_pinned, -(n.updated_at.timestamp() if n.updated_at else 0)))
+    n_hits = 0
+    for n in notes:
+        hay = f"{n.title or ''} {n.content or ''} {n.tags_json or ''}".lower()
+        if term in hay:
+            snippet = (n.content or "").strip().replace("\n", " ")[:90]
+            results.append({
+                "type": "note",
+                "emoji": "📝",
+                "title": n.title or (snippet[:45] if snippet else "Notiz"),
+                "subtitle": snippet if n.title and snippet else "Notiz",
+                "to": {"path": "/notes", "query": {"id": str(n.id)}},
+            })
+            n_hits += 1
+            if n_hits >= cap:
+                break
+
     return {"query": q, "results": results}
 
 
@@ -4097,6 +4117,200 @@ def update_vision_item(item_id: int, payload: VisionItemUpdateRequest, session: 
     return _serialize_vision_board(session, board)
 
 
+# --- 11. Freeform Notes & Thoughts (Notizbuch / Scratchpad) ---
+
+def _serialize_note(n: NoteEntity) -> dict[str, Any]:
+    try:
+        tags = json.loads(n.tags_json or "[]")
+        if not isinstance(tags, list):
+            tags = []
+    except Exception:
+        tags = []
+    return {
+        "id": n.id,
+        "title": n.title,
+        "content": n.content,
+        "tags": [str(t).strip() for t in tags if str(t).strip()],
+        "color": n.color or "default",
+        "is_pinned": bool(n.is_pinned),
+        "created_at": n.created_at.isoformat() if n.created_at else None,
+        "updated_at": n.updated_at.isoformat() if n.updated_at else None,
+    }
+
+
+@router.get("/notes")
+def list_notes(
+    q: Optional[str] = None,
+    tag: Optional[str] = None,
+    pinned_only: bool = False,
+    session: Session = Depends(get_session),
+):
+    rows = list(session.exec(select(NoteEntity)).all())
+    all_tags_set: set[str] = set()
+    serialized = []
+    for n in rows:
+        item = _serialize_note(n)
+        for t in item["tags"]:
+            all_tags_set.add(t)
+        serialized.append((n, item))
+
+    term = (q or "").strip().lower()
+    tag_filter = (tag or "").strip().lower()
+    filtered = []
+    for n, item in serialized:
+        if pinned_only and not item["is_pinned"]:
+            continue
+        if tag_filter and not any(t.lower() == tag_filter for t in item["tags"]):
+            continue
+        if term:
+            hay = f"{item['title']} {item['content']} {' '.join(item['tags'])}".lower()
+            if term not in hay:
+                continue
+        filtered.append((n, item))
+
+    filtered.sort(
+        key=lambda pair: (
+            0 if pair[1]["is_pinned"] else 1,
+            -(pair[0].updated_at.timestamp() if pair[0].updated_at else 0.0),
+            -(pair[0].id or 0),
+        )
+    )
+    return {
+        "notes": [item for _n, item in filtered],
+        "tags": sorted(all_tags_set, key=lambda s: s.lower()),
+    }
+
+
+class NoteCreateRequest(BaseModel):
+    title: str = ""
+    content: str = ""
+    tags: list[str] = Field(default_factory=list)
+    color: str = "default"
+    is_pinned: bool = False
+
+
+@router.post("/notes")
+def create_note(payload: NoteCreateRequest, session: Session = Depends(get_session)):
+    title = (payload.title or "").strip()
+    content = (payload.content or "").strip()
+    if not title and not content:
+        raise HTTPException(status_code=400, detail="Bitte Titel oder Text für die Notiz eingeben.")
+    clean_tags = list(dict.fromkeys(t.strip()[:32] for t in (payload.tags or []) if t and t.strip()))[:8]
+    color = payload.color if payload.color in ("default", "amber", "emerald", "sky", "rose", "violet") else "default"
+    now = _utc_now()
+    note = NoteEntity(
+        title=title[:160],
+        content=content,
+        tags_json=json.dumps(clean_tags, ensure_ascii=False),
+        color=color,
+        is_pinned=bool(payload.is_pinned),
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return _serialize_note(note)
+
+
+class NoteUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    tags: Optional[list[str]] = None
+    color: Optional[str] = None
+    is_pinned: Optional[bool] = None
+
+
+@router.patch("/notes/{note_id}")
+def update_note(note_id: int, payload: NoteUpdateRequest, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    if payload.title is not None:
+        note.title = payload.title.strip()[:160]
+    if payload.content is not None:
+        note.content = payload.content.strip()
+    if payload.tags is not None:
+        clean_tags = list(dict.fromkeys(t.strip()[:32] for t in payload.tags if t and t.strip()))[:8]
+        note.tags_json = json.dumps(clean_tags, ensure_ascii=False)
+    if payload.color is not None and payload.color in ("default", "amber", "emerald", "sky", "rose", "violet"):
+        note.color = payload.color
+    if payload.is_pinned is not None:
+        note.is_pinned = bool(payload.is_pinned)
+    note.updated_at = _utc_now()
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return _serialize_note(note)
+
+
+@router.delete("/notes/{note_id}")
+def delete_note(note_id: int, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    session.delete(note)
+    session.commit()
+    return {"status": "deleted"}
+
+
+@router.post("/notes/{note_id}/to-kanban")
+def convert_note_to_kanban(note_id: int, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    _ensure_default_kanban_labels(session)
+    ksettings = _serialize_kanban_settings(_get_or_create_kanban_settings(session))
+    existing_in_col = list(session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == "todo")).all())
+    next_pos = max((c.position for c in existing_in_col), default=-1) + 1
+    first_line = (note.content or "").strip().splitlines()[0] if (note.content or "").strip() else "Notiz-Aufgabe"
+    card_title = (note.title or first_line).strip()[:160]
+    card = KanbanCardEntity(
+        title=card_title,
+        description=(note.content or "").strip()[:1000],
+        status="todo",
+        label_id=None,
+        duration_hours=ksettings["default_duration_hours"],
+        position=next_pos,
+    )
+    session.add(card)
+    session.commit()
+    session.refresh(card)
+    labels_map = {l.id: l for l in session.exec(select(KanbanLabelEntity)).all()}
+    return _serialize_kanban_card(card, labels_map)
+
+
+@router.post("/notes/transcribe")
+async def transcribe_note_audio(
+    audio_file: UploadFile = File(...),
+    audio_seconds: float = Form(0.0),
+    session: Session = Depends(get_session),
+):
+    from app.llm import is_gemini_available, make_audio_part, generate_text
+
+    if not is_gemini_available():
+        raise HTTPException(status_code=400, detail="Sprach-Transkription benötigt einen GEMINI_API_KEY.")
+    raw = await audio_file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Leere Audiodatei.")
+    mime = audio_file.content_type or "audio/webm"
+    try:
+        text = generate_text(
+            prompt=[
+                "Transkribiere diese kurze deutsche Sprachnotiz sauber und natürlich ohne Füllwörter. Gib nur den reinen Text zurück.",
+                make_audio_part(raw, mime),
+            ],
+            session=session,
+            purpose="note_transcribe",
+            audio_seconds=audio_seconds,
+        )
+    except BudgetExceededError as be:
+        raise HTTPException(status_code=402, detail=str(be))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Transkription fehlgeschlagen: {exc}")
+    return {"text": (text or "").strip()}
+
+
 class VisionItemAcceptRequest(BaseModel):
     mode: str = "create"  # 'create' | 'link'
     link_goal_id: Optional[str] = None
@@ -4217,3 +4431,197 @@ def dismiss_vision_item(item_id: int, session: Session = Depends(get_session)):
     session.commit()
     board = session.get(VisionBoardEntity, item.board_id)
     return _serialize_vision_board(session, board)
+
+
+# --- 11. Freeform Notes & Thoughts (Notizbuch / Scratchpad) ---
+
+def _serialize_note(n: NoteEntity) -> dict[str, Any]:
+    try:
+        tags = json.loads(n.tags_json or "[]")
+        if not isinstance(tags, list):
+            tags = []
+    except Exception:
+        tags = []
+    return {
+        "id": n.id,
+        "title": n.title,
+        "content": n.content,
+        "tags": [str(t).strip() for t in tags if str(t).strip()],
+        "color": n.color or "default",
+        "is_pinned": bool(n.is_pinned),
+        "created_at": n.created_at.isoformat() if n.created_at else None,
+        "updated_at": n.updated_at.isoformat() if n.updated_at else None,
+    }
+
+
+@router.get("/notes")
+def list_notes(
+    q: Optional[str] = None,
+    tag: Optional[str] = None,
+    pinned_only: bool = False,
+    session: Session = Depends(get_session),
+):
+    rows = list(session.exec(select(NoteEntity)).all())
+    all_tags_set: set[str] = set()
+    serialized = []
+    for n in rows:
+        item = _serialize_note(n)
+        for t in item["tags"]:
+            all_tags_set.add(t)
+        serialized.append((n, item))
+
+    term = (q or "").strip().lower()
+    tag_filter = (tag or "").strip().lower()
+    filtered = []
+    for n, item in serialized:
+        if pinned_only and not item["is_pinned"]:
+            continue
+        if tag_filter and not any(t.lower() == tag_filter for t in item["tags"]):
+            continue
+        if term:
+            hay = f"{item['title']} {item['content']} {' '.join(item['tags'])}".lower()
+            if term not in hay:
+                continue
+        filtered.append((n, item))
+
+    filtered.sort(
+        key=lambda pair: (
+            0 if pair[1]["is_pinned"] else 1,
+            -(pair[0].updated_at.timestamp() if pair[0].updated_at else 0.0),
+            -(pair[0].id or 0),
+        )
+    )
+    return {
+        "notes": [item for _n, item in filtered],
+        "tags": sorted(all_tags_set, key=lambda s: s.lower()),
+    }
+
+
+class NoteCreateRequest(BaseModel):
+    title: str = ""
+    content: str = ""
+    tags: list[str] = Field(default_factory=list)
+    color: str = "default"
+    is_pinned: bool = False
+
+
+@router.post("/notes")
+def create_note(payload: NoteCreateRequest, session: Session = Depends(get_session)):
+    title = (payload.title or "").strip()
+    content = (payload.content or "").strip()
+    if not title and not content:
+        raise HTTPException(status_code=400, detail="Bitte Titel oder Text für die Notiz eingeben.")
+    clean_tags = list(dict.fromkeys(t.strip()[:32] for t in (payload.tags or []) if t and t.strip()))[:8]
+    color = payload.color if payload.color in ("default", "amber", "emerald", "sky", "rose", "violet") else "default"
+    now = _utc_now()
+    note = NoteEntity(
+        title=title[:160],
+        content=content,
+        tags_json=json.dumps(clean_tags, ensure_ascii=False),
+        color=color,
+        is_pinned=bool(payload.is_pinned),
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return _serialize_note(note)
+
+
+class NoteUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    tags: Optional[list[str]] = None
+    color: Optional[str] = None
+    is_pinned: Optional[bool] = None
+
+
+@router.patch("/notes/{note_id}")
+def update_note(note_id: int, payload: NoteUpdateRequest, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    if payload.title is not None:
+        note.title = payload.title.strip()[:160]
+    if payload.content is not None:
+        note.content = payload.content.strip()
+    if payload.tags is not None:
+        clean_tags = list(dict.fromkeys(t.strip()[:32] for t in payload.tags if t and t.strip()))[:8]
+        note.tags_json = json.dumps(clean_tags, ensure_ascii=False)
+    if payload.color is not None and payload.color in ("default", "amber", "emerald", "sky", "rose", "violet"):
+        note.color = payload.color
+    if payload.is_pinned is not None:
+        note.is_pinned = bool(payload.is_pinned)
+    note.updated_at = _utc_now()
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return _serialize_note(note)
+
+
+@router.delete("/notes/{note_id}")
+def delete_note(note_id: int, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    session.delete(note)
+    session.commit()
+    return {"status": "deleted"}
+
+
+@router.post("/notes/{note_id}/to-kanban")
+def convert_note_to_kanban(note_id: int, session: Session = Depends(get_session)):
+    note = session.get(NoteEntity, note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Notiz nicht gefunden.")
+    _ensure_default_kanban_labels(session)
+    ksettings = _serialize_kanban_settings(_get_or_create_kanban_settings(session))
+    existing_in_col = list(session.exec(select(KanbanCardEntity).where(KanbanCardEntity.status == "todo")).all())
+    next_pos = max((c.position for c in existing_in_col), default=-1) + 1
+    first_line = (note.content or "").strip().splitlines()[0] if (note.content or "").strip() else "Notiz-Aufgabe"
+    card_title = (note.title or first_line).strip()[:160]
+    card = KanbanCardEntity(
+        title=card_title,
+        description=(note.content or "").strip()[:1000],
+        status="todo",
+        label_id=None,
+        duration_hours=ksettings["default_duration_hours"],
+        position=next_pos,
+    )
+    session.add(card)
+    session.commit()
+    session.refresh(card)
+    labels_map = {l.id: l for l in session.exec(select(KanbanLabelEntity)).all()}
+    return _serialize_kanban_card(card, labels_map)
+
+
+@router.post("/notes/transcribe")
+async def transcribe_note_audio(
+    audio_file: UploadFile = File(...),
+    audio_seconds: float = Form(0.0),
+    session: Session = Depends(get_session),
+):
+    from app.llm import is_gemini_available, make_audio_part, generate_text
+
+    if not is_gemini_available():
+        raise HTTPException(status_code=400, detail="Sprach-Transkription benötigt einen GEMINI_API_KEY.")
+    raw = await audio_file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Leere Audiodatei.")
+    mime = audio_file.content_type or "audio/webm"
+    try:
+        text = generate_text(
+            prompt=[
+                "Transkribiere diese kurze deutsche Sprachnotiz sauber und natürlich ohne Füllwörter. Gib nur den reinen Text zurück.",
+                make_audio_part(raw, mime),
+            ],
+            session=session,
+            purpose="note_transcribe",
+            audio_seconds=audio_seconds,
+        )
+    except BudgetExceededError as be:
+        raise HTTPException(status_code=402, detail=str(be))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Transkription fehlgeschlagen: {exc}")
+    return {"text": (text or "").strip()}
