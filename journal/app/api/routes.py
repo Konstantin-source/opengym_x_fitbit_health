@@ -468,6 +468,78 @@ async def post_capture_entry(
     }
 
 
+class ReanalyzeEntryRequest(BaseModel):
+    text: Optional[str] = None
+    source: str = "auto"  # 'auto' | 'prose' | 'transcript'
+
+
+@router.post("/entries/{entry_date}/reanalyze")
+def reanalyze_existing_entry(
+    entry_date: str,
+    payload: Optional[ReanalyzeEntryRequest] = None,
+    session: Session = Depends(get_session),
+):
+    """Re-runs Gemini analysis on an existing entry's written/edited text or transcript and returns a fresh draft for review."""
+    existing = session.get(EntryEntity, entry_date)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Kein Eintrag für dieses Datum gefunden.")
+
+    custom_text = (payload.text or "").strip() if payload and payload.text else ""
+    source = (payload.source or "auto") if payload else "auto"
+    if custom_text:
+        source_text = custom_text
+    elif source == "transcript" and (existing.raw_transcript or "").strip():
+        source_text = existing.raw_transcript.strip()
+    elif (existing.prose or "").strip():
+        source_text = existing.prose.strip()
+    else:
+        source_text = (existing.raw_transcript or "").strip()
+
+    if not source_text:
+        raise HTTPException(status_code=400, detail="Dieser Eintrag enthält keinen Text zum Analysieren.")
+
+    goals = [_serialize_goal(g) for g in session.exec(select(GoalEntity).where(GoalEntity.is_active == True)).all()]
+    people = [_serialize_person(p) for p in session.exec(select(PersonEntity)).all()]
+    recent_titles = _get_recent_titles(session, entry_date)
+    done_tasks = _get_done_tasks_for_date(session, entry_date)
+    workouts = opengym.get_workouts_for_date(entry_date)
+    bodyweight = opengym.get_bodyweight_for_date(entry_date)
+    open_tasks, kanban_labels = _load_open_kanban_tasks_and_labels(session)
+
+    try:
+        result, warning = capture_entry(
+            entry_date=entry_date,
+            goals=goals,
+            people=people,
+            recent_titles=recent_titles,
+            session=session,
+            text=source_text,
+            mood_hint=existing.mood,
+            sleep_hint=existing.sleep_hours,
+            done_tasks=done_tasks,
+            workouts=workouts,
+            bodyweight=bodyweight,
+            open_tasks=open_tasks,
+            kanban_labels=kanban_labels,
+        )
+    except BudgetExceededError as be:
+        raise HTTPException(status_code=402, detail=str(be))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    existing.draft_payload_json = result.model_dump_json()
+    existing.updated_at = _utc_now()
+    session.add(existing)
+    session.commit()
+
+    return {
+        "entry_date": entry_date,
+        "draft": result.model_dump(),
+        "audio_clips": json.loads(existing.audio_clips_json or "[]"),
+        "warning": warning,
+    }
+
+
 @router.post("/entries/{entry_date}/followup")
 async def post_entry_followup(
     entry_date: str,

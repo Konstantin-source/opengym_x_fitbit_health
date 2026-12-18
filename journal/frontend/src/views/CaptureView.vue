@@ -470,6 +470,44 @@ async function handleTextSubmit() {
   await runCapture({ text: textInput.value.trim() })
 }
 
+async function reanalyzeExistingEntry() {
+  if (!existingEntry.value || isAnalyzing.value) return
+  errorMsg.value = ''
+  warningMsg.value = ''
+  savedResult.value = null
+  isEditingExisting.value = false
+  isAnalyzing.value = true
+  let stageIdx = 0
+  analysisStage.value = 'Analysiere bestehenden Text erneut mit Gemini…'
+  const stageTimer = setInterval(() => {
+    stageIdx = Math.min(stageIdx + 1, analysisStages.length - 1)
+    analysisStage.value = analysisStages[stageIdx]
+  }, 1600)
+
+  try {
+    const res = await fetch(`/api/entries/${entryDate.value}/reanalyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'auto' }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.detail || `Serverfehler (${res.status})`)
+    }
+    const data = await res.json()
+    draft.value = data.draft
+    audioClips.value = data.audio_clips || []
+    warningMsg.value = data.warning || ''
+    proseView.value = 'prose'
+    initDraftSelections(data.draft)
+  } catch (err) {
+    errorMsg.value = err.message || 'Erneute Analyse fehlgeschlagen.'
+  } finally {
+    clearInterval(stageTimer)
+    isAnalyzing.value = false
+  }
+}
+
 async function sendFollowup({ blob = null, duration = 0, text = '' }) {
   if (!draft.value || !draft.value.followup_questions?.length) return
   const question = draft.value.followup_questions[0]
@@ -695,10 +733,16 @@ const availableToAddGoals = computed(() => {
   return allGoals.value.filter((g) => !used.has(g.goal_id))
 })
 
-onMounted(() => {
+onMounted(async () => {
   loadMetadata()
-  checkExisting(route.query.edit === '1')
+  await checkExisting(route.query.edit === '1')
   checkOfflineQueue()
+  if (route.query.reanalyze === '1' && existingEntry.value) {
+    const q = { ...route.query }
+    delete q.reanalyze
+    router.replace({ path: '/', query: q })
+    await reanalyzeExistingEntry()
+  }
 })
 
 onUnmounted(() => {
@@ -1005,13 +1049,24 @@ onUnmounted(() => {
         <p class="text-[11px] text-sky-200/80">
           Neu Einsprechen wird als <b>Nachtrag</b> ergänzt.
         </p>
-        <button
-          type="button"
-          @click="isEditingExisting = true"
-          class="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-bold text-sky-100 min-h-[40px] active:scale-95 transition"
-        >
-          ✏️ Eintrag bearbeiten
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            @click="reanalyzeExistingEntry"
+            :disabled="isAnalyzing"
+            class="px-3.5 py-2 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-xs font-bold text-violet-200 min-h-[40px] active:scale-95 transition disabled:opacity-50"
+            title="Diesen Eintrag (inkl. bearbeitetem Text) erneut mit Gemini analysieren"
+          >
+            {{ isAnalyzing ? '⏳ Analysiere…' : '✨ Neu analysieren' }}
+          </button>
+          <button
+            type="button"
+            @click="isEditingExisting = true"
+            class="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-bold text-sky-100 min-h-[40px] active:scale-95 transition"
+          >
+            ✏️ Eintrag bearbeiten
+          </button>
+        </div>
       </div>
     </div>
 

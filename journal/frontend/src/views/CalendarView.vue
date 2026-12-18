@@ -208,6 +208,10 @@ function goToCapture(dt) {
   router.push({ path: '/', query: { date: dt } })
 }
 
+function reanalyzeDay(dt) {
+  router.push({ path: '/', query: { date: dt, reanalyze: '1' } })
+}
+
 onMounted(() => {
   fetchCalendar()
   fetchMetadata()
@@ -474,20 +478,28 @@ onMounted(() => {
         <!-- Filled Day: Read Mode -->
         <div v-else-if="selectedEntry?.exists" class="space-y-5">
           <!-- Action Pills -->
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
               @click="isEditingDetail = true"
-              class="flex-1 px-4 py-2.5 rounded-xl bg-sky-500/15 border border-sky-500/35 text-sky-200 text-xs font-bold min-h-[42px]"
+              class="flex-1 min-w-[110px] px-3.5 py-2.5 rounded-xl bg-sky-500/15 border border-sky-500/35 text-sky-200 text-xs font-bold min-h-[42px]"
             >
               ✏️ Bearbeiten
             </button>
             <button
               type="button"
-              @click="goToCapture(selectedEntry.entry_date)"
-              class="flex-1 px-4 py-2.5 rounded-xl bg-gray-800 border border-gray-700 text-gray-200 text-xs font-bold min-h-[42px]"
+              @click="reanalyzeDay(selectedEntry.entry_date)"
+              class="flex-1 min-w-[130px] px-3.5 py-2.5 rounded-xl bg-violet-500/15 border border-violet-500/35 text-violet-200 text-xs font-bold min-h-[42px]"
+              title="Eintrag erneut durch Gemini analysieren lassen"
             >
-              🎙️ Nachtrag einsprechen
+              ✨ Neu analysieren
+            </button>
+            <button
+              type="button"
+              @click="goToCapture(selectedEntry.entry_date)"
+              class="flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl bg-gray-800 border border-gray-700 text-gray-200 text-xs font-bold min-h-[42px]"
+            >
+              🎙️ Nachtrag
             </button>
           </div>
 
