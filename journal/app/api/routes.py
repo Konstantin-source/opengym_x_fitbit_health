@@ -3644,6 +3644,12 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
     except Exception:
         raw_groups = []
 
+    groups_by_key = {
+        str(grp.get("group_key") or ""): grp
+        for grp in raw_groups
+        if isinstance(grp, dict) and grp.get("group_key")
+    }
+
     items_by_group: dict[str, list[VisionItemEntity]] = {}
     for it in items:
         if it.group_key:
@@ -3663,6 +3669,9 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
         })
 
     serialized_items = []
+    category_counts: dict[str, dict[str, int]] = {}
+    unlocked_count = 0
+    linked_count = 0
     for it in items:
         try:
             bbox = json.loads(it.bbox_json or "{}")
@@ -3674,6 +3683,16 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
             suggestion = {}
         linked_goal = goals_by_id.get(it.linked_goal_id) if it.linked_goal_id else None
         is_unlocked = bool(it.is_achieved) or (linked_goal is not None and not linked_goal.is_active)
+        if is_unlocked:
+            unlocked_count += 1
+        if it.linked_goal_id:
+            linked_count += 1
+        cat = (it.category or "Persönlich").strip() or "Persönlich"
+        cat_bucket = category_counts.setdefault(cat, {"total": 0, "unlocked": 0})
+        cat_bucket["total"] += 1
+        if is_unlocked:
+            cat_bucket["unlocked"] += 1
+        grp_meta = groups_by_key.get(it.group_key or "")
         serialized_items.append({
             "id": it.id,
             "board_id": it.board_id,
@@ -3681,10 +3700,12 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
             "title": it.title,
             "description": it.description,
             "emoji": it.emoji,
-            "category": it.category,
+            "category": cat,
             "bbox": bbox,
             "suggestion": suggestion,
             "group_key": it.group_key,
+            "group_area": grp_meta.get("area") if grp_meta else None,
+            "group_title": grp_meta.get("title") if grp_meta else None,
             "linked_goal_id": it.linked_goal_id,
             "linked_goal_title": linked_goal.title if linked_goal else None,
             "linked_goal_emoji": linked_goal.emoji if linked_goal else None,
@@ -3694,10 +3715,21 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
             "crop_url": f"/api/media/{it.crop_path}" if it.crop_path else None,
         })
 
+    total_items = len(serialized_items)
+    categories_summary = sorted(
+        [
+            {"category": cat, "total": counts["total"], "unlocked": counts["unlocked"]}
+            for cat, counts in category_counts.items()
+        ],
+        key=lambda c: (-c["total"], c["category"].lower()),
+    )
+
     return {
         "id": board.id,
         "year": board.year,
         "title": board.title,
+        "motto": board.motto or "",
+        "reflection": board.reflection or "",
         "page_count": board.page_count,
         "rotation": board.rotation,
         "version": board.version,
@@ -3706,6 +3738,13 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
         "groups": serialized_groups,
         "analysis_status": board.analysis_status,
         "analysis_error": board.analysis_error,
+        "stats": {
+            "total": total_items,
+            "unlocked": unlocked_count,
+            "linked": linked_count,
+            "progress_pct": round((unlocked_count / total_items) * 100) if total_items else 0,
+        },
+        "categories": categories_summary,
         "pages": [
             {
                 "page_no": p.page_no,
@@ -3819,6 +3858,7 @@ async def inspect_vision_board_upload(file: UploadFile = File(...)):
 def list_vision_boards(session: Session = Depends(get_session)):
     boards = list(session.exec(select(VisionBoardEntity)).all())
     boards.sort(key=lambda b: b.year, reverse=True)
+    goals_by_id = {g.goal_id: g for g in session.exec(select(GoalEntity)).all()}
     out = []
     for b in boards:
         first_page = session.exec(
@@ -3837,22 +3877,124 @@ def list_vision_boards(session: Session = Depends(get_session)):
                 )
             ).all()
         )
+        unlocked_count = 0
+        linked_count = 0
+        category_counts: dict[str, dict[str, int]] = {}
+        for it in items:
+            linked_goal = goals_by_id.get(it.linked_goal_id) if it.linked_goal_id else None
+            is_unlocked = bool(it.is_achieved) or (linked_goal is not None and not linked_goal.is_active)
+            if is_unlocked:
+                unlocked_count += 1
+            if it.linked_goal_id:
+                linked_count += 1
+            cat = (it.category or "Persönlich").strip() or "Persönlich"
+            cat_bucket = category_counts.setdefault(cat, {"total": 0, "unlocked": 0})
+            cat_bucket["total"] += 1
+            if is_unlocked:
+                cat_bucket["unlocked"] += 1
+        try:
+            themes = json.loads(b.themes_json or "[]")
+            if not isinstance(themes, list):
+                themes = []
+        except Exception:
+            themes = []
+        total_items = len(items)
+        categories_summary = sorted(
+            [
+                {"category": cat, "total": counts["total"], "unlocked": counts["unlocked"]}
+                for cat, counts in category_counts.items()
+            ],
+            key=lambda c: (-c["total"], c["category"].lower()),
+        )
         out.append({
             "id": b.id,
             "year": b.year,
             "title": b.title,
+            "motto": b.motto or "",
+            "reflection": b.reflection or "",
             "page_count": b.page_count,
             "analysis_status": b.analysis_status,
-            "item_count": len(items),
+            "item_count": total_items,
+            "unlocked_count": unlocked_count,
+            "linked_count": linked_count,
+            "progress_pct": round((unlocked_count / total_items) * 100) if total_items else 0,
+            "themes": themes,
+            "categories": categories_summary,
             "thumb_url": f"/api/media/{first_page.thumb_path}" if first_page else None,
+            "updated_at": b.updated_at.isoformat() if b.updated_at else None,
         })
     return {"boards": out}
+
+
+class VisionBoardEmptyCreateRequest(BaseModel):
+    year: int
+    title: str = ""
+    motto: str = ""
+
+
+@router.post("/vision-boards/empty")
+def create_empty_vision_board(payload: VisionBoardEmptyCreateRequest, session: Session = Depends(get_session)):
+    if payload.year < 2000 or payload.year > 2100:
+        raise HTTPException(status_code=400, detail="Ungültiges Jahr.")
+    existing = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == payload.year)).first()
+    if existing:
+        changed = False
+        if payload.title.strip():
+            existing.title = payload.title.strip()[:120]
+            changed = True
+        if payload.motto.strip():
+            existing.motto = payload.motto.strip()[:280]
+            changed = True
+        if changed:
+            existing.updated_at = _utc_now()
+            session.add(existing)
+            session.commit()
+            session.refresh(existing)
+        return _serialize_vision_board(session, existing)
+
+    board = VisionBoardEntity(
+        year=payload.year,
+        title=payload.title.strip()[:120] or f"Vision {payload.year}",
+        motto=payload.motto.strip()[:280],
+        page_count=0,
+        version=1,
+        analysis_status="none",
+    )
+    session.add(board)
+    session.commit()
+    session.refresh(board)
+    return _serialize_vision_board(session, board)
+
+
+class VisionBoardUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    motto: Optional[str] = None
+    reflection: Optional[str] = None
+
+
+@router.patch("/vision-boards/{year}")
+def update_vision_board(year: int, payload: VisionBoardUpdateRequest, session: Session = Depends(get_session)):
+    board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not board:
+        raise HTTPException(status_code=404, detail="Visionboard nicht gefunden.")
+    if payload.title is not None:
+        board.title = payload.title.strip()[:120] or board.title
+    if payload.motto is not None:
+        board.motto = payload.motto.strip()[:280]
+    if payload.reflection is not None:
+        board.reflection = payload.reflection.strip()
+    board.updated_at = _utc_now()
+    session.add(board)
+    session.commit()
+    session.refresh(board)
+    return _serialize_vision_board(session, board)
 
 
 @router.post("/vision-boards")
 async def upload_vision_board(
     year: int = Form(...),
     title: str = Form(""),
+    motto: str = Form(""),
     rotate: int = Form(0),
     auto_analyze: bool = Form(True),
     file: UploadFile = File(...),
@@ -3863,6 +4005,8 @@ async def upload_vision_board(
         raise HTTPException(status_code=400, detail="Ungültiges Jahr.")
     raw = await file.read()
     existing = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    prev_version = existing.version if existing else 0
+    had_no_pages = bool(existing and existing.page_count == 0)
     next_version = (existing.version + 1) if existing else 1
     rot = 90 if int(rotate or 0) == 90 else 0
 
@@ -3875,7 +4019,9 @@ async def upload_vision_board(
 
     if existing:
         board = existing
-        board.title = title.strip() or f"Vision {year}"
+        board.title = title.strip()[:120] or board.title or f"Vision {year}"
+        if motto.strip():
+            board.motto = motto.strip()[:280]
         board.pdf_path = rendered["source_path"]
         board.page_count = rendered["page_count"]
         board.rotation = rot
@@ -3889,7 +4035,8 @@ async def upload_vision_board(
     else:
         board = VisionBoardEntity(
             year=year,
-            title=title.strip() or f"Vision {year}",
+            title=title.strip()[:120] or f"Vision {year}",
+            motto=motto.strip()[:280],
             pdf_path=rendered["source_path"],
             page_count=rendered["page_count"],
             rotation=rot,
@@ -3899,6 +4046,20 @@ async def upload_vision_board(
     session.add(board)
     session.commit()
     session.refresh(board)
+
+    if had_no_pages:
+        digital_items = list(
+            session.exec(
+                select(VisionItemEntity).where(
+                    VisionItemEntity.board_id == board.id,
+                    VisionItemEntity.version == prev_version,
+                    VisionItemEntity.status != "dismissed",
+                )
+            ).all()
+        )
+        for it in digital_items:
+            it.version = next_version
+            session.add(it)
 
     for p in rendered["pages"]:
         session.add(
@@ -4046,7 +4207,7 @@ class VisionItemCreateRequest(BaseModel):
     description: str = ""
     emoji: str = "🎯"
     category: str = "Persönlich"
-    bbox: dict[str, float]
+    bbox: Optional[dict[str, float]] = None
     linked_goal_id: Optional[str] = None
 
 
@@ -4062,9 +4223,12 @@ def create_manual_vision_item(payload: VisionItemCreateRequest, session: Session
             VisionBoardPageEntity.page_no == payload.page_no,
         )
     ).first()
-    nb = vision_mod.normalize_bbox(payload.bbox)
-    crop_rel = f"vision/{board.year}/v{board.version}/crops/manual_{int(time.time() * 1000)}.webp"
-    saved_crop = vision_mod.crop_vision_item(page.image_path, nb, crop_rel) if page else ""
+    has_bbox = payload.bbox is not None
+    nb = vision_mod.normalize_bbox(payload.bbox) if has_bbox else {"x": 0.1, "y": 0.1, "w": 0.25, "h": 0.25}
+    saved_crop = ""
+    if page and has_bbox:
+        crop_rel = f"vision/{board.year}/v{board.version}/crops/manual_{int(time.time() * 1000)}.webp"
+        saved_crop = vision_mod.crop_vision_item(page.image_path, nb, crop_rel)
     item = VisionItemEntity(
         board_id=board.id,
         version=board.version,
@@ -4072,7 +4236,7 @@ def create_manual_vision_item(payload: VisionItemCreateRequest, session: Session
         title=payload.title.strip() or "Vision-Element",
         description=payload.description.strip(),
         emoji=(payload.emoji or "🎯")[:8],
-        category=payload.category or "Persönlich",
+        category=(payload.category or "Persönlich").strip() or "Persönlich",
         bbox_json=json.dumps(nb),
         linked_goal_id=payload.linked_goal_id or None,
         status="accepted" if payload.linked_goal_id else "manual",

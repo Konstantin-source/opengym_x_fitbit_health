@@ -917,3 +917,84 @@ def test_family_auto_connect_and_vision_board_image_flow(client):
     toggled = client.patch(f"/api/vision-items/{item_id}", json={"is_achieved": True})
     assert toggled.status_code == 200
     assert toggled.json()["items"][0]["is_unlocked"] is True
+
+
+def test_vision_board_empty_year_metadata_and_upload_carryover(client):
+    # 1. Create an empty digital Vision Board with motto for 2027
+    empty_res = client.post(
+        "/api/vision-boards/empty",
+        json={"year": 2027, "title": "Mein 2027", "motto": "Fokus & Balance"},
+    )
+    assert empty_res.status_code == 200
+    b27 = empty_res.json()
+    assert b27["year"] == 2027
+    assert b27["title"] == "Mein 2027"
+    assert b27["motto"] == "Fokus & Balance"
+    assert b27["page_count"] == 0
+
+    # 2. Add two digital vision items without bbox across categories
+    add1 = client.post(
+        "/api/vision-items",
+        json={
+            "year": 2027,
+            "title": "Halbmarathon laufen",
+            "description": "Sub 2h schaffen",
+            "emoji": "🏃",
+            "category": "Sport",
+        },
+    )
+    assert add1.status_code == 200
+    item1_id = add1.json()["items"][0]["id"]
+
+    add2 = client.post(
+        "/api/vision-items",
+        json={
+            "year": 2027,
+            "title": "Spanisch lernen",
+            "emoji": "🗣️",
+            "category": "Uni",
+        },
+    )
+    assert add2.status_code == 200
+
+    # Unlock one item and verify summary stats in GET /api/vision-boards
+    client.patch(f"/api/vision-items/{item1_id}", json={"is_achieved": True})
+
+    listing = client.get("/api/vision-boards")
+    assert listing.status_code == 200
+    summary = next(b for b in listing.json()["boards"] if b["year"] == 2027)
+    assert summary["motto"] == "Fokus & Balance"
+    assert summary["item_count"] == 2
+    assert summary["unlocked_count"] == 1
+    assert summary["progress_pct"] == 50
+    cat_names = {c["category"] for c in summary["categories"]}
+    assert cat_names == {"Sport", "Uni"}
+
+    # 3. Update board metadata (title, motto, reflection)
+    patched = client.patch(
+        "/api/vision-boards/2027",
+        json={"title": "Vision 2027 Pro", "motto": "Klarheit & Energie", "reflection": "Starker Start!"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "Vision 2027 Pro"
+    assert patched.json()["motto"] == "Klarheit & Energie"
+    assert patched.json()["reflection"] == "Starker Start!"
+
+    # 4. Upload an image to the existing empty board and verify digital items are preserved
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (600, 400), color=(40, 90, 120)).save(buf, format="PNG")
+    up = client.post(
+        "/api/vision-boards",
+        data={"year": "2027", "title": "", "motto": "", "rotate": "0", "auto_analyze": "false"},
+        files={"file": ("vision2027.png", buf.getvalue(), "image/png")},
+    )
+    assert up.status_code == 200
+    after = up.json()
+    assert after["page_count"] == 1
+    assert after["motto"] == "Klarheit & Energie"
+    assert after["stats"]["total"] == 2
+    assert after["stats"]["unlocked"] == 1
+    assert after["stats"]["progress_pct"] == 50

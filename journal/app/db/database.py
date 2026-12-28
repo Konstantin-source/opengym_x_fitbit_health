@@ -32,6 +32,11 @@ def _run_lightweight_migrations(target_engine=engine):
         kset_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(kanbansettingsentity)")).fetchall()}
         if kset_cols and "labels_initialized" not in kset_cols:
             conn.execute(text("ALTER TABLE kanbansettingsentity ADD COLUMN labels_initialized BOOLEAN DEFAULT 0"))
+        vb_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(visionboardentity)")).fetchall()}
+        if vb_cols and "motto" not in vb_cols:
+            conn.execute(text("ALTER TABLE visionboardentity ADD COLUMN motto TEXT DEFAULT ''"))
+        if vb_cols and "reflection" not in vb_cols:
+            conn.execute(text("ALTER TABLE visionboardentity ADD COLUMN reflection TEXT DEFAULT ''"))
 
 
 def init_db():

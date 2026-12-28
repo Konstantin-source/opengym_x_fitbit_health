@@ -227,6 +227,8 @@ class VisionBoardEntity(SQLModel, table=True):
     id: Optional[int] = SField(default=None, primary_key=True)
     year: int = SField(index=True, unique=True)
     title: str
+    motto: str = ""
+    reflection: str = ""
     pdf_path: str = ""
     page_count: int = 0
     rotation: int = 0  # 0 | 90
