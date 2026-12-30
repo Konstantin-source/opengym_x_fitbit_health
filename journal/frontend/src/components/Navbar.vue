@@ -2,10 +2,12 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useTheme } from '../composables/useTheme'
+import { usePushNotifications } from '../composables/usePushNotifications'
 import CommandSearch from './CommandSearch.vue'
 
 const route = useRoute()
 const { theme, themes, setTheme, toggleDayNight } = useTheme()
+const push = usePushNotifications()
 const showSearch = ref(false)
 const usage = ref(null)
 const pulsegymUrl = ref('/')
@@ -155,10 +157,15 @@ function onJobsChanged() {
   loadAudioStatus()
 }
 
+watch(showOverviewSheet, (open) => {
+  if (open) push.loadStatus()
+})
+
 onMounted(() => {
   loadHealth()
   loadUsage()
   loadAudioStatus()
+  push.loadStatus()
   window.addEventListener('journal-audio-jobs-changed', onJobsChanged)
   window.addEventListener('click', onDocClick)
   window.addEventListener('keydown', onKeyDown)
@@ -470,6 +477,89 @@ onUnmounted(() => {
               </div>
               <span class="text-[10px] text-slate-400 leading-tight">{{ t.desc }}</span>
             </button>
+          </div>
+        </div>
+
+        <!-- Daily Web Push Reminder Settings -->
+        <div class="space-y-2.5 pt-2 border-t border-slate-800/80">
+          <div class="flex items-center justify-between gap-2 px-1">
+            <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">🔔 Tägliche Journal-Erinnerung</h4>
+            <span
+              v-if="push.settings.value.subscription_count > 0"
+              class="text-[10px] font-mono text-emerald-300"
+            >
+              {{ push.settings.value.subscription_count }} Gerät(e)
+            </span>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-slate-900/85 border border-slate-800 space-y-3 text-xs">
+            <div v-if="push.isIos.value && !push.isStandalone.value" class="text-[11px] text-amber-200 leading-relaxed">
+              Auf dem iPhone: Tippe in Safari auf <b>Teilen → „Zum Home-Bildschirm“</b> und öffne PulseJournal von dort, um Push-Erinnerungen zu aktivieren.
+            </div>
+
+            <div v-else-if="!push.supported.value" class="text-[11px] text-slate-400">
+              Dieser Browser unterstützt keine Web-Push-Benachrichtigungen.
+            </div>
+
+            <template v-else>
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="font-bold text-white">Sanfter Abend-Ping</div>
+                  <div class="text-[11px] text-slate-400">
+                    {{ push.subscribed.value ? 'Auf diesem Gerät aktiv' : 'Erinnert dich, falls heute noch kein Eintrag da ist' }}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  :disabled="push.loading.value"
+                  @click="push.subscribed.value ? push.disablePush() : push.enablePush()"
+                  class="px-3.5 py-2 rounded-xl font-bold text-xs border transition shrink-0 min-h-[38px] disabled:opacity-50"
+                  :class="push.subscribed.value ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' : 'bg-amber-400 text-gray-950 border-amber-300'"
+                >
+                  {{ push.loading.value ? '…' : push.subscribed.value ? '✓ Aktiv' : 'Aktivieren' }}
+                </button>
+              </div>
+
+              <div v-if="push.subscribed.value" class="pt-2.5 border-t border-slate-800/80 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="text-[11px] text-slate-300 font-semibold">Uhrzeit</label>
+                  <input
+                    type="time"
+                    :value="push.settings.value.reminder_time"
+                    @change="push.updateSettings({ reminder_time: $event.target.value })"
+                    class="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono"
+                  />
+                </div>
+
+                <label class="flex items-center justify-between gap-2 text-[11px] text-slate-300 cursor-pointer">
+                  <span>Nur wenn heute noch kein Eintrag existiert</span>
+                  <input
+                    type="checkbox"
+                    :checked="push.settings.value.only_if_no_entry"
+                    @change="push.updateSettings({ only_if_no_entry: $event.target.checked })"
+                    class="accent-amber-400 w-4 h-4"
+                  />
+                </label>
+
+                <div class="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    :disabled="push.testing.value"
+                    @click="push.sendTestPush()"
+                    class="px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-amber-200 transition min-h-[34px] disabled:opacity-50"
+                  >
+                    {{ push.testing.value ? 'Sende…' : '🔔 Test senden' }}
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <div v-if="push.statusMsg.value" class="text-[11px] text-emerald-300 font-semibold">
+              {{ push.statusMsg.value }}
+            </div>
+            <div v-if="push.errMsg.value" class="text-[11px] text-rose-300">
+              {{ push.errMsg.value }}
+            </div>
           </div>
         </div>
 

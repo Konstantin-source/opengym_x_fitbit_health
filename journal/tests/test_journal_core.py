@@ -998,3 +998,93 @@ def test_vision_board_empty_year_metadata_and_upload_carryover(client):
     assert after["stats"]["total"] == 2
     assert after["stats"]["unlocked"] == 1
     assert after["stats"]["progress_pct"] == 50
+
+
+def test_vision_board_carry_over_open_items_only(client):
+    client.post("/api/vision-boards/empty", json={"year": 2026, "title": "Vision 2026"})
+    r1 = client.post(
+        "/api/vision-items",
+        json={"year": 2026, "title": "Marathon finishen", "emoji": "🏃", "category": "Sport"},
+    )
+    r2 = client.post(
+        "/api/vision-items",
+        json={"year": 2026, "title": "Japan besuchen", "emoji": "🗾", "category": "Reisen"},
+    )
+    assert r1.status_code == 200 and r2.status_code == 200
+    items_2026 = r2.json()["items"]
+    marathon_id = next(i["id"] for i in items_2026 if i["title"] == "Marathon finishen")
+    client.patch(f"/api/vision-items/{marathon_id}", json={"is_achieved": True})
+
+    # First carry-over moves only the open item ("Japan besuchen")
+    co1 = client.post("/api/vision-boards/2026/carry-over", json={"target_year": 2027})
+    assert co1.status_code == 200
+    assert co1.json()["copied_count"] == 1
+    assert co1.json()["skipped_count"] == 0
+    titles_2027 = [i["title"] for i in co1.json()["board"]["items"]]
+    assert titles_2027 == ["Japan besuchen"]
+
+    # Second carry-over is idempotent (skips duplicate title)
+    co2 = client.post("/api/vision-boards/2026/carry-over", json={"target_year": 2027})
+    assert co2.status_code == 200
+    assert co2.json()["copied_count"] == 0
+    assert co2.json()["skipped_count"] == 1
+
+
+def test_web_push_subscription_settings_and_rfc8291_encryption(client):
+    import base64
+    import os
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from app.push import encrypt_webpush_payload
+
+    # 1. Initial status exposes VAPID public key
+    st0 = client.get("/api/push/status")
+    assert st0.status_code == 200
+    assert len(st0.json()["vapid_public_key"]) > 50
+    assert st0.json()["subscription_count"] == 0
+
+    # 2. Generate realistic UA keypair & auth secret, test RFC 8291 encryption
+    ua_priv = ec.generate_private_key(ec.SECP256R1())
+    ua_pub_raw = ua_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint,
+    )
+    p256dh = base64.urlsafe_b64encode(ua_pub_raw).rstrip(b"=").decode("ascii")
+    auth = base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode("ascii")
+
+    encrypted = encrypt_webpush_payload(b'{"title":"Test","body":"Hallo"}', p256dh, auth)
+    assert len(encrypted) > 86 + 16  # 86-byte aes128gcm header + GCM tag + ciphertext
+
+    # 3. Subscribe -> updates count & auto-enables
+    sub_res = client.post(
+        "/api/push/subscribe",
+        json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/example-token-123",
+            "p256dh": p256dh,
+            "auth": auth,
+            "user_agent": "pytest",
+        },
+    )
+    assert sub_res.status_code == 200
+    assert sub_res.json()["subscription_count"] == 1
+    assert sub_res.json()["enabled"] is True
+
+    # 4. Update reminder settings (valid & invalid time)
+    bad = client.patch("/api/push/settings", json={"reminder_time": "25:99"})
+    assert bad.status_code == 400
+    ok = client.patch(
+        "/api/push/settings",
+        json={"reminder_time": "21:15", "only_if_no_entry": False},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["reminder_time"] == "21:15"
+    assert ok.json()["only_if_no_entry"] is False
+
+    # 5. Unsubscribe removes subscription and disables reminder when none remain
+    unsub = client.post(
+        "/api/push/unsubscribe",
+        json={"endpoint": "https://fcm.googleapis.com/fcm/send/example-token-123"},
+    )
+    assert unsub.status_code == 200
+    assert unsub.json()["subscription_count"] == 0
+    assert unsub.json()["enabled"] is False

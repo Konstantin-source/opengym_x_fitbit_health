@@ -8,7 +8,10 @@ export default defineConfig({
     vue(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['favicon.svg', 'push-sw.js'],
+      workbox: {
+        importScripts: ['push-sw.js'],
+      },
       manifest: {
         name: 'PulseJournal',
         short_name: 'PulseJournal',

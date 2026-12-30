@@ -281,3 +281,22 @@ class NoteEntity(SQLModel, table=True):
     is_pinned: bool = False
     created_at: datetime = SField(default_factory=utc_now)
     updated_at: datetime = SField(default_factory=utc_now)
+
+
+class PushSubscriptionEntity(SQLModel, table=True):
+    id: Optional[int] = SField(default=None, primary_key=True)
+    endpoint: str = SField(index=True, unique=True)
+    p256dh: str
+    auth: str
+    user_agent: str = ""
+    created_at: datetime = SField(default_factory=utc_now)
+
+
+class PushSettingsEntity(SQLModel, table=True):
+    id: int = SField(default=1, primary_key=True)
+    enabled: bool = False
+    reminder_time: str = "20:30"
+    timezone: str = "Europe/Berlin"
+    only_if_no_entry: bool = True
+    last_sent_date: str = ""
+    updated_at: datetime = SField(default_factory=utc_now)

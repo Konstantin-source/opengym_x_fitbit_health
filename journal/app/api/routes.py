@@ -3712,7 +3712,7 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
             "is_achieved": bool(it.is_achieved),
             "is_unlocked": is_unlocked,
             "status": it.status,
-            "crop_url": f"/api/media/{it.crop_path}" if it.crop_path else None,
+            "crop_url": f"{settings.base_path_prefix}/api/media/{it.crop_path}" if it.crop_path else None,
         })
 
     total_items = len(serialized_items)
@@ -3748,8 +3748,8 @@ def _serialize_vision_board(session: Session, board: VisionBoardEntity) -> dict[
         "pages": [
             {
                 "page_no": p.page_no,
-                "image_url": f"/api/media/{p.image_path}",
-                "thumb_url": f"/api/media/{p.thumb_path}",
+                "image_url": f"{settings.base_path_prefix}/api/media/{p.image_path}",
+                "thumb_url": f"{settings.base_path_prefix}/api/media/{p.thumb_path}",
                 "width": p.width,
                 "height": p.height,
             }
@@ -3920,7 +3920,7 @@ def list_vision_boards(session: Session = Depends(get_session)):
             "progress_pct": round((unlocked_count / total_items) * 100) if total_items else 0,
             "themes": themes,
             "categories": categories_summary,
-            "thumb_url": f"/api/media/{first_page.thumb_path}" if first_page else None,
+            "thumb_url": f"{settings.base_path_prefix}/api/media/{first_page.thumb_path}" if first_page else None,
             "updated_at": b.updated_at.isoformat() if b.updated_at else None,
         })
     return {"boards": out}
@@ -4789,3 +4789,248 @@ async def transcribe_note_audio(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Transkription fehlgeschlagen: {exc}")
     return {"text": (text or "").strip()}
+
+
+# --- 12. Vision Board Carry-Over ---
+
+class VisionCarryOverRequest(BaseModel):
+    target_year: Optional[int] = None
+
+
+@router.post("/vision-boards/{year}/carry-over")
+def carry_over_vision_board(
+    year: int,
+    payload: VisionCarryOverRequest = VisionCarryOverRequest(),
+    session: Session = Depends(get_session),
+):
+    src_board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == year)).first()
+    if not src_board:
+        raise HTTPException(status_code=404, detail="Quell-Visionboard nicht gefunden.")
+
+    target_year = int(payload.target_year) if payload.target_year else (year + 1)
+    if target_year < 2000 or target_year > 2100 or target_year == year:
+        raise HTTPException(status_code=400, detail="Ungültiges Zieljahr.")
+
+    goals_by_id = {g.goal_id: g for g in session.exec(select(GoalEntity)).all()}
+    src_items = list(
+        session.exec(
+            select(VisionItemEntity).where(
+                VisionItemEntity.board_id == src_board.id,
+                VisionItemEntity.version == src_board.version,
+                VisionItemEntity.status != "dismissed",
+            )
+        ).all()
+    )
+    open_items = []
+    for it in src_items:
+        linked_goal = goals_by_id.get(it.linked_goal_id) if it.linked_goal_id else None
+        is_unlocked = bool(it.is_achieved) or (linked_goal is not None and not linked_goal.is_active)
+        if not is_unlocked:
+            open_items.append(it)
+
+    target_board = session.exec(select(VisionBoardEntity).where(VisionBoardEntity.year == target_year)).first()
+    if not target_board:
+        target_board = VisionBoardEntity(
+            year=target_year,
+            title=f"Vision {target_year}",
+            motto="",
+            page_count=0,
+            version=1,
+            analysis_status="none",
+        )
+        session.add(target_board)
+        session.commit()
+        session.refresh(target_board)
+
+    existing_target_items = list(
+        session.exec(
+            select(VisionItemEntity).where(
+                VisionItemEntity.board_id == target_board.id,
+                VisionItemEntity.version == target_board.version,
+                VisionItemEntity.status != "dismissed",
+            )
+        ).all()
+    )
+    existing_titles = {(it.title or "").strip().lower() for it in existing_target_items}
+
+    copied_count = 0
+    skipped_count = 0
+    for it in open_items:
+        norm_title = (it.title or "").strip().lower()
+        if not norm_title or norm_title in existing_titles:
+            skipped_count += 1
+            continue
+        session.add(
+            VisionItemEntity(
+                board_id=target_board.id,
+                version=target_board.version,
+                page_no=1,
+                title=it.title,
+                description=it.description or "",
+                emoji=it.emoji or "🎯",
+                category=it.category or "Persönlich",
+                bbox_json=json.dumps({"x": 0.1, "y": 0.1, "w": 0.25, "h": 0.25}),
+                linked_goal_id=it.linked_goal_id,
+                is_achieved=False,
+                status="manual",
+                crop_path="",
+            )
+        )
+        existing_titles.add(norm_title)
+        copied_count += 1
+
+    target_board.updated_at = _utc_now()
+    session.add(target_board)
+    session.commit()
+    session.refresh(target_board)
+
+    return {
+        "copied_count": copied_count,
+        "skipped_count": skipped_count,
+        "target_year": target_year,
+        "board": _serialize_vision_board(session, target_board),
+    }
+
+
+# --- 13. Web Push Notifications (Daily Journal Reminder & Test Push) ---
+
+def _serialize_push_status(session: Session) -> dict[str, Any]:
+    from app.models.schemas import PushSubscriptionEntity
+    from app.push import get_or_create_push_settings, get_or_create_vapid_keys
+
+    cfg = get_or_create_push_settings(session)
+    pub_key, _priv = get_or_create_vapid_keys()
+    subs = list(session.exec(select(PushSubscriptionEntity)).all())
+    return {
+        "vapid_public_key": pub_key,
+        "enabled": bool(cfg.enabled),
+        "reminder_time": cfg.reminder_time or "20:30",
+        "timezone": cfg.timezone or "Europe/Berlin",
+        "only_if_no_entry": bool(cfg.only_if_no_entry),
+        "last_sent_date": cfg.last_sent_date or "",
+        "subscription_count": len(subs),
+    }
+
+
+@router.get("/push/status")
+def get_push_status(session: Session = Depends(get_session)):
+    return _serialize_push_status(session)
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str
+    p256dh: str
+    auth: str
+    user_agent: str = ""
+
+
+@router.post("/push/subscribe")
+def subscribe_push(payload: PushSubscribeRequest, session: Session = Depends(get_session)):
+    from app.models.schemas import PushSubscriptionEntity
+    from app.push import get_or_create_push_settings
+
+    endpoint = (payload.endpoint or "").strip()
+    p256dh = (payload.p256dh or "").strip()
+    auth = (payload.auth or "").strip()
+    if not endpoint or not p256dh or not auth:
+        raise HTTPException(status_code=400, detail="Ungültige Push-Subscription.")
+
+    existing = session.exec(
+        select(PushSubscriptionEntity).where(PushSubscriptionEntity.endpoint == endpoint)
+    ).first()
+    if existing:
+        existing.p256dh = p256dh
+        existing.auth = auth
+        existing.user_agent = (payload.user_agent or existing.user_agent or "")[:240]
+        session.add(existing)
+    else:
+        session.add(
+            PushSubscriptionEntity(
+                endpoint=endpoint,
+                p256dh=p256dh,
+                auth=auth,
+                user_agent=(payload.user_agent or "")[:240],
+            )
+        )
+    cfg = get_or_create_push_settings(session)
+    if not cfg.enabled:
+        cfg.enabled = True
+        cfg.updated_at = _utc_now()
+        session.add(cfg)
+    session.commit()
+    return _serialize_push_status(session)
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str
+
+
+@router.post("/push/unsubscribe")
+def unsubscribe_push(payload: PushUnsubscribeRequest, session: Session = Depends(get_session)):
+    from app.models.schemas import PushSubscriptionEntity
+    from app.push import get_or_create_push_settings
+
+    endpoint = (payload.endpoint or "").strip()
+    existing = session.exec(
+        select(PushSubscriptionEntity).where(PushSubscriptionEntity.endpoint == endpoint)
+    ).first()
+    if existing:
+        session.delete(existing)
+        session.commit()
+
+    remaining = list(session.exec(select(PushSubscriptionEntity)).all())
+    if not remaining:
+        cfg = get_or_create_push_settings(session)
+        cfg.enabled = False
+        cfg.updated_at = _utc_now()
+        session.add(cfg)
+        session.commit()
+    return _serialize_push_status(session)
+
+
+class PushSettingsUpdateRequest(BaseModel):
+    enabled: Optional[bool] = None
+    reminder_time: Optional[str] = None
+    timezone: Optional[str] = None
+    only_if_no_entry: Optional[bool] = None
+
+
+@router.patch("/push/settings")
+def update_push_settings(payload: PushSettingsUpdateRequest, session: Session = Depends(get_session)):
+    from app.push import get_or_create_push_settings
+
+    cfg = get_or_create_push_settings(session)
+    if payload.enabled is not None:
+        cfg.enabled = bool(payload.enabled)
+    if payload.reminder_time is not None:
+        rt = payload.reminder_time.strip()
+        if not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", rt):
+            raise HTTPException(status_code=400, detail="Uhrzeit muss im Format HH:MM sein (z. B. 20:30).")
+        cfg.reminder_time = rt
+    if payload.timezone is not None and payload.timezone.strip():
+        cfg.timezone = payload.timezone.strip()[:64]
+    if payload.only_if_no_entry is not None:
+        cfg.only_if_no_entry = bool(payload.only_if_no_entry)
+    cfg.updated_at = _utc_now()
+    session.add(cfg)
+    session.commit()
+    return _serialize_push_status(session)
+
+
+@router.post("/push/test")
+def send_test_push(session: Session = Depends(get_session)):
+    from app.models.schemas import PushSubscriptionEntity
+    from app.push import send_push_to_all
+
+    subs = list(session.exec(select(PushSubscriptionEntity)).all())
+    if not subs:
+        raise HTTPException(status_code=400, detail="Keine aktiven Push-Geräte angemeldet.")
+
+    result = send_push_to_all(
+        session,
+        title="🔔 PulseJournal Test",
+        body="Push-Erinnerungen funktionieren! Du wirst zur gewählten Zeit sanft erinnert.",
+        url=f"{settings.base_path_prefix}/",
+        tag="pulsejournal-test",
+    )
+    return result

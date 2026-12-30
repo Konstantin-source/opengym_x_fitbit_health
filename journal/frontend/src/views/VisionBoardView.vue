@@ -3,6 +3,12 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import confetti from 'canvas-confetti'
 
 const currentYear = new Date().getFullYear()
+const basePrefix = (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+function resolveMediaUrl(url) {
+  if (!url) return ''
+  if (basePrefix && url.startsWith('/api/')) return `${basePrefix}${url}`
+  return url
+}
 const boards = ref([])
 const allGoals = ref([])
 const activeYear = ref(null)
@@ -74,7 +80,8 @@ const selectedItem = ref(null)
 const itemForm = ref({ title: '', emoji: '🎯', category: 'Persönlich', description: '', linked_goal_id: '', kind: 'count', target_per_week: 2 })
 const savingItem = ref(false)
 const editableGroups = ref([])
-const acceptingAll = ref(false)
+const acceptAllBusy = ref(false)
+const carryingOver = ref(false)
 let pollTimer = null
 
 const CATEGORY_META = {
@@ -639,10 +646,10 @@ async function deleteBoard() {
 }
 
 async function acceptAllSelectedGroups() {
-  if (!activeBoard.value || acceptingAll.value) return
+  if (!activeBoard.value || acceptAllBusy.value) return
   const chosen = pendingGroups.value.filter((g) => g.selected)
   if (!chosen.length) return
-  acceptingAll.value = true
+  acceptAllBusy.value = true
   try {
     const res = await fetch(`/api/vision-boards/${activeBoard.value.year}/accept-all`, {
       method: 'POST',
@@ -667,7 +674,37 @@ async function acceptAllSelectedGroups() {
       showToast(`✅ ${data.created_count + data.linked_count} Ziele übernommen!`)
     }
   } finally {
-    acceptingAll.value = false
+    acceptAllBusy.value = false
+  }
+}
+
+async function carryOverOpenItems() {
+  if (!activeBoard.value || carryingOver.value) return
+  const targetYear = activeBoard.value.year + 1
+  carryingOver.value = true
+  errMsg.value = ''
+  try {
+    const res = await fetch(`/api/vision-boards/${activeBoard.value.year}/carry-over`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_year: targetYear }),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}))
+      throw new Error(err.detail || 'Übernahme fehlgeschlagen.')
+    }
+    const data = await res.json()
+    syncBoardSummary(data.board)
+    await selectYear(data.target_year, true)
+    if (data.copied_count > 0) {
+      showToast(`➡️ ${data.copied_count} offene Vision(en) nach ${data.target_year} übernommen!`)
+    } else {
+      showToast(`Alle offenen Visionen sind bereits in ${data.target_year} vorhanden.`)
+    }
+  } catch (e) {
+    errMsg.value = e.message
+  } finally {
+    carryingOver.value = false
   }
 }
 
@@ -1075,7 +1112,7 @@ onUnmounted(() => {
           <div class="relative aspect-[16/9] bg-gray-950 overflow-hidden">
             <img
               v-if="b.thumb_url"
-              :src="b.thumb_url"
+              :src="resolveMediaUrl(b.thumb_url)"
               :alt="b.title"
               class="w-full h-full object-cover group-hover:scale-105 transition duration-500"
             />
@@ -1217,6 +1254,16 @@ onUnmounted(() => {
               >
                 ✏️ Bearbeiten
               </button>
+              <button
+                v-if="statsCounts.total > statsCounts.unlocked"
+                type="button"
+                :disabled="carryingOver"
+                @click="carryOverOpenItems"
+                class="px-2.5 py-1 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] font-bold text-sky-200 transition disabled:opacity-50"
+                :title="`Offene Visionen ins Jahr ${activeBoard.year + 1} übernehmen`"
+              >
+                {{ carryingOver ? '⏳ Übernehme…' : `➡️ Offene nach ${activeBoard.year + 1}` }}
+              </button>
             </div>
             <p v-if="activeBoard.motto" class="text-sm text-amber-200/90 italic">„{{ activeBoard.motto }}“</p>
             <button
@@ -1341,7 +1388,7 @@ onUnmounted(() => {
         <div class="bg-gray-900 border border-gray-800 rounded-3xl overflow-hidden shadow-2xl">
           <div class="relative w-full bg-gray-950 cursor-pointer group" @click="showFullscreen = true">
             <img
-              :src="currentPage.image_url"
+              :src="resolveMediaUrl(currentPage.image_url)"
               :alt="activeBoard.title"
               class="w-full h-auto block transition duration-300"
               :class="showFullColor ? '' : 'grayscale opacity-40'"
@@ -1350,7 +1397,7 @@ onUnmounted(() => {
               <img
                 v-for="it in unlockedPageItems"
                 :key="'unlock-prev-' + it.id"
-                :src="currentPage.image_url"
+                :src="resolveMediaUrl(currentPage.image_url)"
                 :alt="it.title"
                 :style="clipPathStyle(it.bbox)"
                 class="absolute inset-0 w-full h-full object-cover pointer-events-none"
@@ -1434,10 +1481,10 @@ onUnmounted(() => {
             <button
               type="button"
               @click="acceptAllSelectedGroups"
-              :disabled="acceptingAll || !selectedGroupsCount"
+              :disabled="acceptAllBusy || !selectedGroupsCount"
               class="px-3.5 py-1.5 rounded-xl bg-amber-400 text-gray-950 text-xs font-black min-h-[36px] disabled:opacity-40"
             >
-              {{ acceptingAll ? 'Übernehme…' : `✅ ${selectedGroupsCount} Gruppe(n) übernehmen` }}
+              {{ acceptAllBusy ? 'Übernehme…' : `✅ ${selectedGroupsCount} Gruppe(n) übernehmen` }}
             </button>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1670,7 +1717,7 @@ onUnmounted(() => {
               >
                 <img
                   v-if="it.crop_url"
-                  :src="it.crop_url"
+                  :src="resolveMediaUrl(it.crop_url)"
                   :alt="it.title"
                   class="w-14 h-14 rounded-xl object-cover shrink-0 border border-gray-800"
                   :class="it.is_unlocked ? '' : 'grayscale opacity-75'"
@@ -1711,7 +1758,7 @@ onUnmounted(() => {
           >
             <img
               v-if="it.crop_url"
-              :src="it.crop_url"
+              :src="resolveMediaUrl(it.crop_url)"
               :alt="it.title"
               class="w-14 h-14 rounded-xl object-cover shrink-0 border border-gray-800"
               :class="it.is_unlocked ? '' : 'grayscale opacity-75'"
@@ -1885,7 +1932,7 @@ onUnmounted(() => {
             :style="{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})`, transformOrigin: 'center center' }"
           >
             <img
-              :src="currentPage.image_url"
+              :src="resolveMediaUrl(currentPage.image_url)"
               :alt="activeBoard.title"
               draggable="false"
               class="max-h-[82dvh] max-w-[94vw] w-auto h-auto block pointer-events-none"
@@ -1895,7 +1942,7 @@ onUnmounted(() => {
               <img
                 v-for="it in unlockedPageItems"
                 :key="'unlock-fs-' + it.id"
-                :src="currentPage.image_url"
+                :src="resolveMediaUrl(currentPage.image_url)"
                 :alt="it.title"
                 draggable="false"
                 :style="clipPathStyle(it.bbox)"
@@ -2153,7 +2200,7 @@ onUnmounted(() => {
         <div class="bg-gray-900 border border-white/10 w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-4 text-xs">
           <div class="flex items-start justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
-              <img v-if="selectedItem.crop_url" :src="selectedItem.crop_url" class="w-14 h-14 rounded-xl object-cover border border-gray-800 shrink-0" />
+              <img v-if="selectedItem.crop_url" :src="resolveMediaUrl(selectedItem.crop_url)" class="w-14 h-14 rounded-xl object-cover border border-gray-800 shrink-0" />
               <div class="min-w-0">
                 <h3 class="text-base font-extrabold text-white truncate">{{ selectedItem.emoji }} {{ selectedItem.title }}</h3>
                 <span class="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-semibold border" :class="getCategoryMeta(selectedItem.category).badge">

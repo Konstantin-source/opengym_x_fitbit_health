@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     GCP_MONTHLY_CREDIT_EUR: float = 8.99
     GCP_CREDIT_START_MONTH: Optional[str] = None  # YYYY-MM, e.g. 2026-12
 
+    # Optional Web Push VAPID configuration (auto-generated & persisted if omitted)
+    VAPID_PUBLIC_KEY: Optional[str] = None
+    VAPID_PRIVATE_KEY: Optional[str] = None
+    VAPID_SUBJECT: str = "mailto:journal@pulsegym.local"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
